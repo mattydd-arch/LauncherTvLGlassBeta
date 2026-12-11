@@ -7,7 +7,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -16,9 +18,15 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.roundToInt
 
 val Ice = Color(0xFFB1F3E8)
@@ -79,6 +87,50 @@ fun LauncherWallpaper(
         if (settings.background == LauncherBackground.ORIGINAL) originalWallpaper(Modifier.matchParentSize())
         else SettingsWallpaper(settings, Modifier.matchParentSize())
         BottomWallpaperFade(settings.bottomFade, Modifier.matchParentSize())
+    }
+}
+
+/**
+ * Reloj y fecha vivos — arriba a la derecha de la pantalla principal y de la vista previa.
+ * Se actualiza automáticamente desde el reloj del sistema (HH:mm / h:mm a cada ~15 s).
+ */
+@Composable
+fun LauncherClock(
+    scale: Float,
+    modifier: Modifier = Modifier,
+    primary: Color = Color.White,
+    secondary: Color = Muted
+) {
+    val context = LocalContext.current
+    val now by produceState(initialValue = LocalDateTime.now()) {
+        while (true) {
+            value = LocalDateTime.now()
+            delay(15_000L)
+        }
+    }
+    val is24 = remember { android.text.format.DateFormat.is24HourFormat(context) }
+    val timeFormatter = remember(is24) {
+        DateTimeFormatter.ofPattern(if (is24) "HH:mm" else "h:mm a", Locale.getDefault())
+    }
+    val dateFormatter = remember { DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault()) }
+    val dateText = remember(now) {
+        val formatted = now.format(dateFormatter)
+        formatted.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }
+    }
+    Column(modifier, horizontalAlignment = Alignment.End) {
+        Text(
+            now.format(timeFormatter),
+            fontSize = (32 * scale).sp,
+            fontWeight = FontWeight.SemiBold,
+            color = primary,
+            maxLines = 1
+        )
+        Text(
+            dateText,
+            fontSize = (14 * scale).sp,
+            color = secondary,
+            maxLines = 1
+        )
     }
 }
 
