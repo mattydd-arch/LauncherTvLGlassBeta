@@ -11,13 +11,13 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.database.ContentObserver
-import android.os.Handler
-import android.os.Looper
-import android.util.Log
-import androidx.tvprovider.media.tv.TvContractCompat
+import android.media.tv.TvContract
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.ContentScale
@@ -103,37 +104,38 @@ private fun launchWatchNext(context: Context, uri: String): Boolean {
 }
 
 /** Android TV 8+: solo filas reales, visibles y con una actividad resoluble. */
+@Suppress("NewApi")
 private fun loadWatchNext(context: Context): Pair<List<LauncherWatchItem>, Map<String, WatchMedia>> {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return emptyList<LauncherWatchItem>() to emptyMap()
     val items = mutableListOf<LauncherWatchItem>()
     val media = mutableMapOf<String, WatchMedia>()
     try {
         val projection = arrayOf(
-            TvContractCompat.WatchNextPrograms._ID,
-            TvContractCompat.WatchNextPrograms.COLUMN_TITLE,
-            TvContractCompat.WatchNextPrograms.COLUMN_SHORT_DESCRIPTION,
-            TvContractCompat.WatchNextPrograms.COLUMN_POSTER_ART_URI,
-            TvContractCompat.WatchNextPrograms.COLUMN_THUMBNAIL_URI,
-            TvContractCompat.WatchNextPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS,
-            TvContractCompat.WatchNextPrograms.COLUMN_DURATION_MILLIS,
-            TvContractCompat.WatchNextPrograms.COLUMN_INTENT_URI,
-            TvContractCompat.WatchNextPrograms.COLUMN_BROWSABLE,
-            TvContractCompat.WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS
+            TvContract.WatchNextPrograms._ID,
+            TvContract.WatchNextPrograms.COLUMN_TITLE,
+            TvContract.WatchNextPrograms.COLUMN_SHORT_DESCRIPTION,
+            TvContract.WatchNextPrograms.COLUMN_POSTER_ART_URI,
+            TvContract.WatchNextPrograms.COLUMN_THUMBNAIL_URI,
+            TvContract.WatchNextPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS,
+            TvContract.WatchNextPrograms.COLUMN_DURATION_MILLIS,
+            TvContract.WatchNextPrograms.COLUMN_INTENT_URI,
+            TvContract.WatchNextPrograms.COLUMN_BROWSABLE,
+            TvContract.WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS
         )
         context.contentResolver.query(
-            TvContractCompat.WatchNextPrograms.CONTENT_URI,
+            TvContract.WatchNextPrograms.CONTENT_URI,
             projection, null, null,
-            "${TvContractCompat.WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS} DESC"
+            "${TvContract.WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS} DESC"
         )?.use { c ->
-            val idI = c.getColumnIndexOrThrow(TvContractCompat.WatchNextPrograms._ID)
-            val titleI = c.getColumnIndexOrThrow(TvContractCompat.WatchNextPrograms.COLUMN_TITLE)
-            val descI = c.getColumnIndexOrThrow(TvContractCompat.WatchNextPrograms.COLUMN_SHORT_DESCRIPTION)
-            val posterI = c.getColumnIndexOrThrow(TvContractCompat.WatchNextPrograms.COLUMN_POSTER_ART_URI)
-            val thumbI = c.getColumnIndexOrThrow(TvContractCompat.WatchNextPrograms.COLUMN_THUMBNAIL_URI)
-            val posI = c.getColumnIndexOrThrow(TvContractCompat.WatchNextPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS)
-            val durI = c.getColumnIndexOrThrow(TvContractCompat.WatchNextPrograms.COLUMN_DURATION_MILLIS)
-            val intentI = c.getColumnIndexOrThrow(TvContractCompat.WatchNextPrograms.COLUMN_INTENT_URI)
-            val browsableI = c.getColumnIndexOrThrow(TvContractCompat.WatchNextPrograms.COLUMN_BROWSABLE)
+            val idI = c.getColumnIndexOrThrow(TvContract.WatchNextPrograms._ID)
+            val titleI = c.getColumnIndexOrThrow(TvContract.WatchNextPrograms.COLUMN_TITLE)
+            val descI = c.getColumnIndexOrThrow(TvContract.WatchNextPrograms.COLUMN_SHORT_DESCRIPTION)
+            val posterI = c.getColumnIndexOrThrow(TvContract.WatchNextPrograms.COLUMN_POSTER_ART_URI)
+            val thumbI = c.getColumnIndexOrThrow(TvContract.WatchNextPrograms.COLUMN_THUMBNAIL_URI)
+            val posI = c.getColumnIndexOrThrow(TvContract.WatchNextPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS)
+            val durI = c.getColumnIndexOrThrow(TvContract.WatchNextPrograms.COLUMN_DURATION_MILLIS)
+            val intentI = c.getColumnIndexOrThrow(TvContract.WatchNextPrograms.COLUMN_INTENT_URI)
+            val browsableI = c.getColumnIndexOrThrow(TvContract.WatchNextPrograms.COLUMN_BROWSABLE)
             while (c.moveToNext()) {
                 if (!c.isNull(browsableI) && c.getInt(browsableI) == 0) continue
                 val title = c.getString(titleI)?.takeIf { it.isNotBlank() } ?: continue
@@ -159,6 +161,15 @@ private fun loadWatchNext(context: Context): Pair<List<LauncherWatchItem>, Map<S
     }
     return items to media
 }
+
+/** Registra el ContentObserver de Watch Next sin romper el lint de API 26. */
+@Suppress("NewApi")
+private fun registerWatchNextObserver(context: Context, observer: ContentObserver): Boolean =
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && runCatching {
+        context.contentResolver.registerContentObserver(
+            TvContract.WatchNextPrograms.CONTENT_URI, true, observer
+        )
+    }.isSuccess
 
 @Composable
 fun LauncherScreen() {
@@ -227,9 +238,11 @@ fun LauncherScreen() {
         loading = true
         try {
             apps = withContext(Dispatchers.IO) { discoverApps(context, includeMobile) }
-            val (realItems, realMedia) = withContext(Dispatchers.IO) { loadWatchNext(context) }
-            watchMedia = realMedia
-            watching = realItems
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val (realItems, realMedia) = withContext(Dispatchers.IO) { loadWatchNext(context) }
+                watchMedia = realMedia
+                watching = realItems
+            }
         } finally {
             loading = false
         }
@@ -238,11 +251,7 @@ fun LauncherScreen() {
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) { refresh++ }
         }
-        val registered = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && runCatching {
-            context.contentResolver.registerContentObserver(
-                TvContractCompat.WatchNextPrograms.CONTENT_URI, true, observer
-            )
-        }.isSuccess
+        val registered = registerWatchNextObserver(context, observer)
         onDispose {
             if (registered) context.contentResolver.unregisterContentObserver(observer)
         }
@@ -311,10 +320,6 @@ fun LauncherScreen() {
             scale, origin = sceneOrigin
         )
 
-        // ---- Solución al error "Unresolved reference 'font' / 'importedFontPath'".
-        //      visualSettings es un LauncherVisualSettings que declara ambos campos
-        //      en LauncherSettingsScreen.kt; los extraemos a val locales para
-        //      que el lambda de remember() los vea sin ambigüedad. ----
         val fontChoice: LauncherFont = visualSettings.font
         val fontImportedPath: String? = visualSettings.importedFontPath
         val uiFontFamily: FontFamily = remember(fontChoice, fontImportedPath) {
@@ -573,6 +578,97 @@ fun LauncherScreen() {
             }
         }, confirmButton = { TvDialogButton("Cerrar") { dismissDialog() } })
     }
+}
+
+/**
+ * Forma compartida por las tarjetas de app: respeta el radio configurado
+ * en Ajustes (cornerDp) y se escala con la escena para que se vea igual
+ * en cualquier resolución de TV.
+ */
+private fun launcherAppCardShape(
+    settings: LauncherVisualSettings,
+    scale: Float
+): Shape = RoundedCornerShape((settings.cornerDp * scale).dp)
+
+/**
+ * Portada de la tarjeta de app:
+ *  - Si hay icono personalizado lo usa (bitmap, painter o ruta/URL).
+ *  - Si no, intenta el banner de TV (getApplicationBanner).
+ *  - Si no, cae al icono de la app o a un icono de respaldo.
+ */
+@Composable
+private fun LauncherAppCover(
+    packageName: String,
+    fallbackIcon: Any?,
+    customIcon: Any?,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var banner by remember(packageName) { mutableStateOf<ImageBitmap?>(null) }
+
+    LaunchedEffect(packageName) {
+        banner = withContext(Dispatchers.IO) {
+            runCatching {
+                val drawable = context.packageManager.getApplicationBanner(packageName) ?: return@runCatching null
+                drawableToImageBitmap(drawable)
+            }.getOrNull()
+        }
+    }
+
+    Box(modifier, contentAlignment = Alignment.Center) {
+        val customBitmap = customIcon as? ImageBitmap
+        val customPainter = customIcon as? Painter
+        val customPath = customIcon as? String
+        val fallbackDrawable = fallbackIcon as? android.graphics.drawable.Drawable
+        val fallbackBitmap = remember(fallbackDrawable) {
+            fallbackDrawable?.let { runCatching { drawableToImageBitmap(it) }.getOrNull() }
+        }
+
+        when {
+            customBitmap != null ->
+                Image(customBitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            customPainter != null ->
+                Image(customPainter, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            !customPath.isNullOrBlank() ->
+                AsyncImage(
+                    model = ImageRequest.Builder(context).data(customPath).crossfade(true).build(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            banner != null ->
+                Image(banner!!, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            fallbackIcon is ImageVector ->
+                Icon(fallbackIcon, contentDescription = null, tint = Color.Unspecified, modifier = Modifier.size(56.dp))
+            fallbackBitmap != null ->
+                Image(fallbackBitmap, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.size(64.dp))
+            fallbackIcon is Painter ->
+                Icon(fallbackIcon, contentDescription = null, tint = Color.Unspecified, modifier = Modifier.size(56.dp))
+            else -> {
+                val pmBitmap by produceState<ImageBitmap?>(initialValue = null, packageName) {
+                    value = withContext(Dispatchers.IO) {
+                        runCatching {
+                            drawableToImageBitmap(context.packageManager.getApplicationIcon(packageName))
+                        }.getOrNull()
+                    }
+                }
+                if (pmBitmap != null) {
+                    Image(pmBitmap!!, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.size(64.dp))
+                }
+            }
+        }
+    }
+}
+
+/** Convierte un Drawable de Android a ImageBitmap apto para Compose. */
+private fun drawableToImageBitmap(drawable: android.graphics.drawable.Drawable): ImageBitmap {
+    val w = drawable.intrinsicWidth.takeIf { it > 0 } ?: 320
+    val h = drawable.intrinsicHeight.takeIf { it > 0 } ?: 180
+    val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bmp)
+    drawable.setBounds(0, 0, w, h)
+    drawable.draw(canvas)
+    return bmp.asImageBitmap()
 }
 
 /**
