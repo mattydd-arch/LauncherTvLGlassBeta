@@ -1,4 +1,7 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
+@file:OptIn(
+    androidx.compose.material3.ExperimentalMaterial3Api::class,
+    androidx.compose.ui.ExperimentalComposeUiApi::class
+)
 package dev.liquidglass.tv
 
 import android.content.Context
@@ -35,6 +38,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
@@ -66,7 +70,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Modelos y persistencia compartidos por el launcher y su vista previa.
+// Enums y modelos compartidos.
 // ─────────────────────────────────────────────────────────────────────────────
 enum class LauncherAccent(val title: String, val color: Color) {
     GREEN("Verde", Color(0xFFA5D6A7)),
@@ -74,14 +78,17 @@ enum class LauncherAccent(val title: String, val color: Color) {
     CYAN("Azul / cian", Color(0xFF80DEEA)),
     LAVENDER("Lavanda", Color(0xFFCEB9FF))
 }
+
 enum class LauncherTheme(val title: String) {
     DARK("Oscuro (negro)"),
     LIGHT("Claro (blanco)")
 }
+
 enum class LauncherBackground(val title: String) {
     ORIGINAL("Original del launcher"), FOREST("Bosque"), SUNSET("Atardecer"),
     OCEAN("Océano"), NIGHT("Noche lavanda"), CUSTOM("Imagen propia")
 }
+
 enum class LauncherIconShape(val title: String) {
     ROUNDED("Cuadrado redondeado"), CIRCLE("Círculo"), SQUARE("Cuadrado");
     fun shape(): Shape = when (this) {
@@ -90,6 +97,7 @@ enum class LauncherIconShape(val title: String) {
         SQUARE -> RoundedCornerShape(0.dp)
     }
 }
+
 enum class LauncherFont(val title: String) {
     DEFAULT("Predeterminada del sistema"),
     SANS_SERIF("Sans Serif"),
@@ -100,12 +108,12 @@ enum class LauncherFont(val title: String) {
     IMPORTED("Importada del dispositivo")
 }
 
-/**
- * Devuelve la FontFamily efectiva. La 6.ª opción (`DISPLAY`) carga
- * `res/font/launcher_display.ttf` (o `.otf`) por reflexión: si el archivo no existe
- * aún, cae con seguridad en FontFamily.Default sin romper la compilación.
- * La opción `IMPORTED` carga el archivo copiado en `filesDir` al importar.
- */
+/** Orientación de las tarjetas de "Continuar viendo". La fila siempre es horizontal. */
+enum class WatchLayout(val title: String) {
+    HORIZONTAL("Horizontal"),
+    VERTICAL("Vertical")
+}
+
 fun LauncherFont.toFontFamily(importedPath: String?): FontFamily = when (this) {
     LauncherFont.DEFAULT -> FontFamily.Default
     LauncherFont.SANS_SERIF -> FontFamily.SansSerif
@@ -123,7 +131,6 @@ fun LauncherFont.toFontFamily(importedPath: String?): FontFamily = when (this) {
     }
 }
 
-/** Búsqueda segura de un recurso en R.font sin fallar si el archivo no está presente. */
 private fun resFontFamily(name: String): FontFamily = runCatching {
     val rFont = Class.forName("dev.liquidglass.tv.R\$font")
     val field = rFont.getDeclaredField(name)
@@ -135,7 +142,6 @@ data class LauncherVisualSettings(
     val accent: LauncherAccent = LauncherAccent.CYAN,
     val background: LauncherBackground = LauncherBackground.ORIGINAL,
     val wallpaperUri: String? = null,
-    // Transparencia 0 = opaco; 1 = transparente. Es la superficie, no el contenido.
     val transparency: Float = .65f,
     val borderDp: Float = 1f,
     val cornerDp: Float = 27f,
@@ -145,50 +151,62 @@ data class LauncherVisualSettings(
     val customIcons: Map<String, String> = emptyMap(),
     val bottomFade: Float = .65f,
     val blurDp: Float = 18f,
-    // Apariencia de la pantalla de configuración (no del launcher).
+    // Apariencia global del launcher (incluido el cristal) y de los ajustes.
     val theme: LauncherTheme = LauncherTheme.DARK,
+    // Tipografía compartida por launcher + preview + ajustes.
     val font: LauncherFont = LauncherFont.DEFAULT,
     val importedFontPath: String? = null,
-    // Medidas del lienzo de referencia 1280 x 720; se escalan en ambas vistas.
+    // Medidas del lienzo 1280x720.
     val appHeightDp: Float = 130f,
     val appOffsetYDp: Float = 0f,
     val appSpacingDp: Float = 18f,
     val watchHeightDp: Float = 152f,
     val watchOffsetYDp: Float = 0f,
     val watchSpacingDp: Float = 18f,
+    val watchLayout: WatchLayout = WatchLayout.HORIZONTAL,
     val rowsGapDp: Float = 42f
 )
+
 internal data class LauncherCardLayout(val watchTop: Float, val appsTop: Float)
+
 internal fun launcherCardLayout(s: LauncherVisualSettings): LauncherCardLayout {
     val watchTop = 224f + s.watchOffsetYDp
-    val automaticAppsTop = watchTop + s.watchHeightDp + 16f + s.rowsGapDp + 40f
+    // Si las tarjetas son verticales, la fila es más alta y empuja las apps.
+    val effectiveWatchHeight = if (s.watchLayout == WatchLayout.VERTICAL) 280f else s.watchHeightDp
+    val automaticAppsTop = watchTop + effectiveWatchHeight + 16f + s.rowsGapDp + 40f
     val appsTop = min(
-        max(automaticAppsTop + s.appOffsetYDp, watchTop + s.watchHeightDp + 72f),
-        688f - s.appHeightDp
+        max(automaticAppsTop + s.appOffsetYDp, watchTop + effectiveWatchHeight + 72f),
+        688f - s.appHeightDp - 34f
     )
     return LauncherCardLayout(watchTop, appsTop)
 }
 
 data class LauncherSettingsApp(val packageName: String, val label: String, val icon: Any?)
 
-/** Archivo exclusivo de ajustes; no borra favoritos ni otros datos del launcher. */
-class LauncherSettingsStore(context: Context, legacyMobile: Boolean = false, legacyWallpaper: String? = null) {
+class LauncherSettingsStore(
+    context: Context,
+    legacyMobile: Boolean = false,
+    legacyWallpaper: String? = null
+) {
     private val preferences = context.applicationContext.getSharedPreferences("launcher_visual_settings", Context.MODE_PRIVATE)
     init {
         if (!preferences.contains("schema")) {
-            preferences.edit().putInt("schema", 2).putBoolean("mobile", legacyMobile)
+            preferences.edit().putInt("schema", 3).putBoolean("mobile", legacyMobile)
                 .putString("wallpaper", legacyWallpaper)
                 .putString("background", if (legacyWallpaper == null) "ORIGINAL" else "CUSTOM").apply()
         }
     }
     private inline fun <reified T : Enum<T>> enum(key: String, default: T): T =
         enumValues<T>().firstOrNull { it.name == preferences.getString(key, default.name) } ?: default
+
     fun read(): LauncherVisualSettings {
         val icons = runCatching {
             val json = JSONObject(preferences.getString("icons", "{}") ?: "{}")
-            buildMap<String, String> { json.keys().forEach { key ->
-                json.optString(key).takeIf { it.isNotBlank() }?.let { put(key, it) }
-            } }
+            buildMap<String, String> {
+                json.keys().forEach { key ->
+                    json.optString(key).takeIf { it.isNotBlank() }?.let { put(key, it) }
+                }
+            }
         }.getOrDefault(emptyMap())
         return LauncherVisualSettings(
             accent = enum("accent", LauncherAccent.CYAN),
@@ -199,42 +217,56 @@ class LauncherSettingsStore(context: Context, legacyMobile: Boolean = false, leg
             cornerDp = preferences.getFloat("corner", 27f).coerceIn(0f, 48f),
             animations = preferences.getBoolean("animations", true),
             includeMobile = preferences.getBoolean("mobile", false),
-            iconShape = enum("shape", LauncherIconShape.ROUNDED), customIcons = icons,
-            bottomFade = preferences.getFloat("bottom_fade", 0.65f).coerceIn(0.0f, 1.0f),
-            blurDp = preferences.getFloat("blur", 18.0f).coerceIn(0.0f, 40.0f),
+            iconShape = enum("shape", LauncherIconShape.ROUNDED),
+            customIcons = icons,
+            bottomFade = preferences.getFloat("bottom_fade", .65f).coerceIn(0f, 1f),
+            blurDp = preferences.getFloat("blur", 18f).coerceIn(0f, 40f),
             theme = enum("theme", LauncherTheme.DARK),
             font = enum("font", LauncherFont.DEFAULT),
             importedFontPath = preferences.getString("imported_font_path", null),
-            appHeightDp = preferences.getFloat("app_height", 130.0f).coerceIn(110.0f, 160.0f),
-            appOffsetYDp = preferences.getFloat("app_offset_y", 0.0f).coerceIn(-24.0f, 24.0f),
-            appSpacingDp = preferences.getFloat("app_spacing", 18.0f).coerceIn(8.0f, 40.0f),
-            watchHeightDp = preferences.getFloat("watch_height", 152.0f).coerceIn(120.0f, 184.0f),
-            watchOffsetYDp = preferences.getFloat("watch_offset_y", 0.0f).coerceIn(-24.0f, 24.0f),
-            watchSpacingDp = preferences.getFloat("watch_spacing", 18.0f).coerceIn(8.0f, 40.0f),
-            rowsGapDp = preferences.getFloat("rows_gap", 42.0f).coerceIn(16.0f, 48.0f)
+            appHeightDp = preferences.getFloat("app_height", 130f).coerceIn(110f, 160f),
+            appOffsetYDp = preferences.getFloat("app_offset_y", 0f).coerceIn(-24f, 24f),
+            appSpacingDp = preferences.getFloat("app_spacing", 18f).coerceIn(8f, 40f),
+            watchHeightDp = preferences.getFloat("watch_height", 152f).coerceIn(120f, 184f),
+            watchOffsetYDp = preferences.getFloat("watch_offset_y", 0f).coerceIn(-24f, 24f),
+            watchSpacingDp = preferences.getFloat("watch_spacing", 18f).coerceIn(8f, 40f),
+            watchLayout = enum("watch_layout", WatchLayout.HORIZONTAL),
+            rowsGapDp = preferences.getFloat("rows_gap", 42f).coerceIn(16f, 48f)
         )
     }
+
     fun write(s: LauncherVisualSettings) {
-        preferences.edit().putString("accent", s.accent.name).putString("background", s.background.name)
-            .putString("wallpaper", s.wallpaperUri).putFloat("transparency", s.transparency.coerceIn(0f, 1f))
-            .putFloat("border", s.borderDp.coerceIn(0f, 3f)).putFloat("corner", s.cornerDp.coerceIn(0f, 48f))
-            .putBoolean("animations", s.animations).putBoolean("mobile", s.includeMobile)
-            .putString("shape", s.iconShape.name).putString("icons", JSONObject(s.customIcons).toString())
-            .putFloat("bottom_fade", s.bottomFade.coerceIn(0.0f, 1.0f))
-            .putFloat("blur", s.blurDp.coerceIn(0.0f, 40.0f))
+        preferences.edit()
+            .putString("accent", s.accent.name)
+            .putString("background", s.background.name)
+            .putString("wallpaper", s.wallpaperUri)
+            .putFloat("transparency", s.transparency.coerceIn(0f, 1f))
+            .putFloat("border", s.borderDp.coerceIn(0f, 3f))
+            .putFloat("corner", s.cornerDp.coerceIn(0f, 48f))
+            .putBoolean("animations", s.animations)
+            .putBoolean("mobile", s.includeMobile)
+            .putString("shape", s.iconShape.name)
+            .putString("icons", JSONObject(s.customIcons).toString())
+            .putFloat("bottom_fade", s.bottomFade.coerceIn(0f, 1f))
+            .putFloat("blur", s.blurDp.coerceIn(0f, 40f))
             .putString("theme", s.theme.name)
             .putString("font", s.font.name)
             .putString("imported_font_path", s.importedFontPath)
-            .putFloat("app_height", s.appHeightDp.coerceIn(110.0f, 160.0f))
-            .putFloat("app_offset_y", s.appOffsetYDp.coerceIn(-24.0f, 24.0f))
-            .putFloat("app_spacing", s.appSpacingDp.coerceIn(8.0f, 40.0f))
-            .putFloat("watch_height", s.watchHeightDp.coerceIn(120.0f, 184.0f))
-            .putFloat("watch_offset_y", s.watchOffsetYDp.coerceIn(-24.0f, 24.0f))
-            .putFloat("watch_spacing", s.watchSpacingDp.coerceIn(8.0f, 40.0f))
-            .putFloat("rows_gap", s.rowsGapDp.coerceIn(16.0f, 48.0f)).apply()
+            .putFloat("app_height", s.appHeightDp.coerceIn(110f, 160f))
+            .putFloat("app_offset_y", s.appOffsetYDp.coerceIn(-24f, 24f))
+            .putFloat("app_spacing", s.appSpacingDp.coerceIn(8f, 40f))
+            .putFloat("watch_height", s.watchHeightDp.coerceIn(120f, 184f))
+            .putFloat("watch_offset_y", s.watchOffsetYDp.coerceIn(-24f, 24f))
+            .putFloat("watch_spacing", s.watchSpacingDp.coerceIn(8f, 40f))
+            .putString("watch_layout", s.watchLayout.name)
+            .putFloat("rows_gap", s.rowsGapDp.coerceIn(16f, 48f))
+            .apply()
     }
-    fun listen(listener: SharedPreferences.OnSharedPreferenceChangeListener) = preferences.registerOnSharedPreferenceChangeListener(listener)
-    fun unlisten(listener: SharedPreferences.OnSharedPreferenceChangeListener) = preferences.unregisterOnSharedPreferenceChangeListener(listener)
+
+    fun listen(listener: SharedPreferences.OnSharedPreferenceChangeListener) =
+        preferences.registerOnSharedPreferenceChangeListener(listener)
+    fun unlisten(listener: SharedPreferences.OnSharedPreferenceChangeListener) =
+        preferences.unregisterOnSharedPreferenceChangeListener(listener)
 }
 
 @Composable
@@ -248,9 +280,9 @@ fun rememberLauncherVisualSettings(store: LauncherSettingsStore): State<Launcher
     }
     return state
 }
+
 val LocalLauncherVisualSettings = staticCompositionLocalOf { LauncherVisualSettings() }
 
-/** Solo el fondo de estas superficies se desenfoca; el contenido permanece nítido. */
 @Composable
 fun SettingsGlassPanel(
     modifier: Modifier = Modifier,
@@ -259,13 +291,17 @@ fun SettingsGlassPanel(
     content: @Composable BoxScope.() -> Unit
 ) {
     val s = LocalLauncherVisualSettings.current
-    val focusScale by animateFloatAsState(if (focused) 1.035f else 1f,
-        animationSpec = tween(if (s.animations) 140 else 0), label = "glassFocus")
-    GlassPanel(modifier.graphicsLayer { scaleX = focusScale; scaleY = focusScale },
-        radius = radius, focused = focused, content = content)
+    val focusScale by animateFloatAsState(
+        if (focused) 1.035f else 1f,
+        animationSpec = tween(if (s.animations) 140 else 0), label = "glassFocus"
+    )
+    GlassPanel(
+        modifier.graphicsLayer { scaleX = focusScale; scaleY = focusScale },
+        radius = radius, focused = focused, content = content
+    )
 }
 
-/** Tarjeta limpia: superficie sólida, sin copia del wallpaper ni desenfoque. */
+/** Tarjeta sólida simple para la lista de apps en ajustes (no usa cristal). */
 @Composable
 fun SettingsAppPanel(
     modifier: Modifier = Modifier,
@@ -274,15 +310,22 @@ fun SettingsAppPanel(
 ) {
     val s = LocalLauncherVisualSettings.current
     val sceneScale = LocalGlassScene.current.scale
-    val focusScale by animateFloatAsState(if (focused) 1.035f else 1f,
-        animationSpec = tween(if (s.animations) 140 else 0), label = "appFocus")
-    val shape = RoundedCornerShape((s.cornerDp * sceneScale).dp)
-    Box(modifier.graphicsLayer { scaleX = focusScale; scaleY = focusScale }.clip(shape)
-        .background(if (focused) Color(0xFF263749) else Color(0xFF17212B))
-        .then(if (focused || s.borderDp > 0f) Modifier.border(
-            (if (focused) max(2f, s.borderDp) else s.borderDp).times(sceneScale).dp,
-            if (focused) s.accent.color else Color.White.copy(alpha = .18f), shape) else Modifier),
-        content = content)
+    val focusScale by animateFloatAsState(
+        if (focused) 1.035f else 1f,
+        animationSpec = tween(if (s.animations) 140 else 0), label = "appFocus"
+    )
+    val shape = RoundedCornerShape((s.cornerDp.coerceAtMost(14f) * sceneScale).dp)
+    Box(
+        modifier.graphicsLayer { scaleX = focusScale; scaleY = focusScale }.clip(shape)
+            .background(if (focused) Color(0xFF263749) else Color(0xFF17212B))
+            .then(
+                if (focused || s.borderDp > 0f) Modifier.border(
+                    (if (focused) max(2f, s.borderDp) else s.borderDp).times(sceneScale).dp,
+                    if (focused) s.accent.color else Color.White.copy(alpha = .18f), shape
+                ) else Modifier
+            ),
+        content = content
+    )
 }
 
 @Composable
@@ -297,14 +340,16 @@ fun SettingsWallpaper(settings: LauncherVisualSettings, modifier: Modifier = Mod
     }
     Box(modifier.background(Brush.linearGradient(colors))) {
         if (settings.background == LauncherBackground.CUSTOM && settings.wallpaperUri != null) {
-            AsyncImage(ImageRequest.Builder(context).data(settings.wallpaperUri).size(1920, 1080).build(),
-                contentDescription = null, modifier = Modifier.fillMaxSize(),
-                contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+            AsyncImage(
+                ImageRequest.Builder(context).data(settings.wallpaperUri).size(1920, 1080).build(),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
         }
     }
 }
 
-/** Aplica la familia tipográfica a todas las variantes Material3. */
 private fun Typography.withFontFamily(fontFamily: FontFamily): Typography = Typography(
     displayLarge = displayLarge.copy(fontFamily = fontFamily),
     displayMedium = displayMedium.copy(fontFamily = fontFamily),
@@ -329,7 +374,6 @@ fun LauncherSettingsScreen(
     apps: List<LauncherSettingsApp>,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    // HTTPS JSON: {"versionCode":42,"versionName":"1.2.0","url":"https://..."}
     updateManifestUrl: String? = null,
     originalWallpaper: @Composable (Modifier) -> Unit = { Wallpaper(null, it) }
 ) {
@@ -345,18 +389,27 @@ fun LauncherSettingsScreen(
     val orderedApps = remember(apps) { apps.sortedBy { it.label.lowercase(Locale.ROOT) } }
     val selectedApp = orderedApps.firstOrNull { it.packageName == selectedPackage } ?: orderedApps.firstOrNull()
     val firstFocus = remember { FocusRequester() }
+
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
     fun update(value: LauncherVisualSettings) = store.write(value)
     fun releaseUnused(old: LauncherVisualSettings, new: LauncherVisualSettings) {
         val retained = new.customIcons.values.toSet() + listOfNotNull(new.wallpaperUri)
         (old.customIcons.values.toSet() + listOfNotNull(old.wallpaperUri)).minus(retained).forEach { value ->
-            runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(value), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            runCatching {
+                context.contentResolver.releasePersistableUriPermission(
+                    Uri.parse(value), Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
         }
     }
-    fun save(value: LauncherVisualSettings) { val old = store.read(); update(value); releaseUnused(old, value) }
-    fun launchIntent(intent: Intent) {
-        runCatching { context.startActivity(intent) }.onFailure { toast("No hay una aplicación compatible para abrir esta opción.") }
+    fun save(value: LauncherVisualSettings) {
+        val old = store.read(); update(value); releaseUnused(old, value)
     }
+    fun launchIntent(intent: Intent) {
+        runCatching { context.startActivity(intent) }
+            .onFailure { toast("No hay una aplicación compatible para abrir esta opción.") }
+    }
+
     val wallpaperPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
@@ -369,11 +422,13 @@ fun LauncherSettingsScreen(
         pendingIconPackage = null
         if (uri != null && pkg != null) {
             runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                .onSuccess { val latest = store.read(); save(latest.copy(customIcons = latest.customIcons + (pkg to uri.toString()))) }
+                .onSuccess {
+                    val latest = store.read()
+                    save(latest.copy(customIcons = latest.customIcons + (pkg to uri.toString())))
+                }
                 .onFailure { toast("No se pudo conservar el acceso al ícono.") }
         }
     }
-    // Importar una fuente desde el dispositivo: copia a filesDir para no depender del URI.
     val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             runCatching {
@@ -406,27 +461,20 @@ fun LauncherSettingsScreen(
         settings.font.toFontFamily(settings.importedFontPath)
     }
 
-    // Tema claro / oscuro + Material You: solo afecta a la pantalla de ajustes.
     val scheme = if (settings.theme == LauncherTheme.DARK) {
         darkColorScheme(
-            primary = settings.accent.color,
-            secondary = settings.accent.color,
+            primary = settings.accent.color, secondary = settings.accent.color,
             onPrimary = Color(0xFF14201D),
-            background = Color(0xFF101318),
-            surface = Color(0xFF1A1F26),
-            onSurface = Color(0xFFE6E9EF),
-            onSurfaceVariant = Color(0xFFBCC4CF),
+            background = Color(0xFF101318), surface = Color(0xFF1A1F26),
+            onSurface = Color(0xFFE6E9EF), onSurfaceVariant = Color(0xFFBCC4CF),
             outline = Color(0xFF46505E)
         )
     } else {
         lightColorScheme(
-            primary = settings.accent.color,
-            secondary = settings.accent.color,
+            primary = settings.accent.color, secondary = settings.accent.color,
             onPrimary = Color(0xFF14201D),
-            background = Color(0xFFF5F7FA),
-            surface = Color(0xFFFFFFFF),
-            onSurface = Color(0xFF1A1F26),
-            onSurfaceVariant = Color(0xFF4F5965),
+            background = Color(0xFFF5F7FA), surface = Color(0xFFFFFFFF),
+            onSurface = Color(0xFF1A1F26), onSurfaceVariant = Color(0xFF4F5965),
             outline = Color(0xFFBAC3CF)
         )
     }
@@ -438,20 +486,25 @@ fun LauncherSettingsScreen(
                 Row(Modifier.fillMaxSize().padding(24.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                     Column(Modifier.weight(1.25f).fillMaxHeight()) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            SettingsAction(Icons.Rounded.ArrowBack, "Volver", "Los cambios se guardan automáticamente",
-                                Modifier.weight(1f).focusRequester(firstFocus), onClick = onBack)
+                            SettingsAction(
+                                Icons.Rounded.ArrowBack, "Volver",
+                                "Los cambios se guardan automáticamente",
+                                Modifier.weight(1f).focusRequester(firstFocus), onClick = onBack
+                            )
                         }
                         Spacer(Modifier.height(18.dp))
-                        // Bloques separados: espacio (24 dp) entre grupos para respiro visual.
-                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                        Column(
+                            Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(24.dp)
+                        ) {
 
-                            SettingsGroup("1. Apariencia de la interfaz de ajustes") {
+                            SettingsGroup("1. Apariencia de la interfaz") {
                                 SettingsAction(
                                     Icons.Rounded.DarkMode, "Modo de interfaz",
-                                    if (settings.theme == LauncherTheme.DARK) "Oscuro · ajustes sobre fondo negro"
-                                    else "Claro · ajustes sobre fondo blanco"
-                                ) { /* el control interactivo está justo abajo */ }
+                                    if (settings.theme == LauncherTheme.DARK)
+                                        "Oscuro · cristal oscuro también en el launcher"
+                                    else "Claro · cristal blanco translúcido también en el launcher"
+                                ) { /* control justo debajo */ }
                                 ThemeCirclePicker(settings.theme) { update(settings.copy(theme = it)) }
                             }
 
@@ -466,41 +519,63 @@ fun LauncherSettingsScreen(
                             }
 
                             SettingsGroup("3. Fondo y cristal") {
-                                CycleSetting(Icons.Rounded.Wallpaper, "Fondo integrado", settings.background.title,
-                                    LauncherBackground.entries.filter { it != LauncherBackground.CUSTOM }, settings.background) {
-                                    update(settings.copy(background = it))
-                                }
-                                SettingsAction(Icons.Rounded.Image, "Elegir imagen propia", "Desde el dispositivo · acceso persistente") {
+                                CycleSetting(
+                                    Icons.Rounded.Wallpaper, "Fondo integrado", settings.background.title,
+                                    LauncherBackground.entries.filter { it != LauncherBackground.CUSTOM },
+                                    settings.background
+                                ) { update(settings.copy(background = it)) }
+                                SettingsAction(
+                                    Icons.Rounded.Image, "Elegir imagen propia",
+                                    "Desde el dispositivo · acceso persistente"
+                                ) {
                                     runCatching { wallpaperPicker.launch(arrayOf("image/*")) }
                                         .onFailure { toast("Este TV no tiene selector de documentos. Instala uno compatible con Storage Access Framework.") }
                                 }
-                                if (settings.wallpaperUri != null) SettingsAction(Icons.Rounded.Image, "Usar imagen guardada", "Volver al último fondo propio") {
+                                if (settings.wallpaperUri != null) SettingsAction(
+                                    Icons.Rounded.Image, "Usar imagen guardada",
+                                    "Volver al último fondo propio"
+                                ) {
                                     update(settings.copy(background = LauncherBackground.CUSTOM))
                                 }
-                                BarStepSetting(Icons.Rounded.Opacity, "Oscurecimiento inferior",
+                                BarStepSetting(
+                                    Icons.Rounded.Opacity, "Oscurecimiento inferior",
                                     "${(settings.bottomFade * 100).roundToInt()} %",
-                                    settings.bottomFade, 0f, 1f, .05f) { update(settings.copy(bottomFade = it)) }
-                                BarStepSetting(Icons.Rounded.Opacity, "Desenfoque del cristal",
+                                    settings.bottomFade, 0f, 1f, .05f
+                                ) { update(settings.copy(bottomFade = it)) }
+                                BarStepSetting(
+                                    Icons.Rounded.Opacity, "Desenfoque del cristal",
                                     "${settings.blurDp.roundToInt()} dp",
-                                    settings.blurDp, 0f, 40f, 2f) { update(settings.copy(blurDp = it)) }
+                                    settings.blurDp, 0f, 40f, 2f
+                                ) { update(settings.copy(blurDp = it)) }
                                 Text(
-                                    if (Build.VERSION.SDK_INT >= 31) "El desenfoque afecta solo al fondo del cristal, nunca a íconos o texto."
-                                    else "Este TV usa cristal translúcido sin desenfoque: el desenfoque nativo requiere Android 12 (API 31).",
-                                    Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall,
+                                    if (Build.VERSION.SDK_INT >= 31)
+                                        "El desenfoque afecta solo al fondo del cristal, nunca a íconos o texto."
+                                    else
+                                        "API ${Build.VERSION.SDK_INT}: el cristal usa capas de degradado para simular el desenfoque (el nativo requiere Android 12 / API 31).",
+                                    Modifier.padding(horizontal = 12.dp),
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = scheme.onSurfaceVariant
                                 )
-                                BarStepSetting(Icons.Rounded.Opacity, "Transparencia del cristal",
+                                BarStepSetting(
+                                    Icons.Rounded.Opacity, "Transparencia del cristal",
                                     "${(settings.transparency * 100).toInt()} %",
-                                    settings.transparency, 0f, 1f, .05f) { update(settings.copy(transparency = it)) }
-                                BarStepSetting(Icons.Rounded.BorderStyle, "Grosor de borde",
+                                    settings.transparency, 0f, 1f, .05f
+                                ) { update(settings.copy(transparency = it)) }
+                                BarStepSetting(
+                                    Icons.Rounded.BorderStyle, "Grosor de borde",
                                     String.format(Locale.ROOT, "%.2f dp", settings.borderDp),
-                                    settings.borderDp, 0f, 3f, .25f) { update(settings.copy(borderDp = it)) }
-                                BarStepSetting(Icons.Rounded.RoundedCorner, "Redondeo de esquinas",
-                                    "${settings.cornerDp.toInt()} dp", settings.cornerDp, 0f, 48f, 2f) {
-                                    update(settings.copy(cornerDp = it))
-                                }
-                                ToggleSetting(Icons.Rounded.Animation, "Animaciones", "Transición del foco en tarjetas",
-                                    settings.animations) { update(settings.copy(animations = it)) }
+                                    settings.borderDp, 0f, 3f, .25f
+                                ) { update(settings.copy(borderDp = it)) }
+                                BarStepSetting(
+                                    Icons.Rounded.RoundedCorner, "Redondeo de esquinas",
+                                    "${settings.cornerDp.toInt()} dp",
+                                    settings.cornerDp, 0f, 48f, 2f
+                                ) { update(settings.copy(cornerDp = it)) }
+                                ToggleSetting(
+                                    Icons.Rounded.Animation, "Animaciones",
+                                    "Transición del foco en tarjetas",
+                                    settings.animations
+                                ) { update(settings.copy(animations = it)) }
                             }
 
                             SettingsGroup("4. Tipografía") {
@@ -529,14 +604,18 @@ fun LauncherSettingsScreen(
                                         trailing = trailing
                                     ) { update(settings.copy(font = font)) }
                                 }
-                                SettingsAction(Icons.Rounded.Upload, "Importar fuente .ttf / .otf",
-                                    "Copia el archivo al almacenamiento interno del launcher") {
+                                SettingsAction(
+                                    Icons.Rounded.Upload, "Importar fuente .ttf / .otf",
+                                    "Copia el archivo al almacenamiento interno del launcher"
+                                ) {
                                     runCatching { fontPicker.launch(arrayOf("*/*")) }
                                         .onFailure { toast("No hay selector de documentos compatible en este TV.") }
                                 }
                                 if (settings.importedFontPath != null) {
-                                    SettingsAction(Icons.Rounded.Delete, "Eliminar fuente importada",
-                                        "Borra el archivo y vuelve a la predeterminada") {
+                                    SettingsAction(
+                                        Icons.Rounded.Delete, "Eliminar fuente importada",
+                                        "Borra el archivo y vuelve a la predeterminada"
+                                    ) {
                                         settings.importedFontPath?.let { path -> runCatching { File(path).delete() } }
                                         update(settings.copy(
                                             font = if (settings.font == LauncherFont.IMPORTED) LauncherFont.DEFAULT else settings.font,
@@ -547,92 +626,144 @@ fun LauncherSettingsScreen(
                             }
 
                             SettingsGroup("5. Aplicaciones e íconos") {
-                                BarStepSetting(Icons.Rounded.Apps, "Altura de tarjetas de apps",
+                                BarStepSetting(
+                                    Icons.Rounded.Apps, "Altura de tarjetas de apps",
                                     "${settings.appHeightDp.roundToInt()} dp",
-                                    settings.appHeightDp, 110f, 160f, 4f) { update(settings.copy(appHeightDp = it)) }
-                                BarStepSetting(Icons.Rounded.Apps, "Posición vertical de apps",
+                                    settings.appHeightDp, 110f, 160f, 4f
+                                ) { update(settings.copy(appHeightDp = it)) }
+                                BarStepSetting(
+                                    Icons.Rounded.Apps, "Posición vertical de apps",
                                     "${settings.appOffsetYDp.roundToInt()} dp respecto a la posición automática",
-                                    settings.appOffsetYDp, -24f, 24f, 4f) { update(settings.copy(appOffsetYDp = it)) }
-                                BarStepSetting(Icons.Rounded.Apps, "Separación horizontal de apps",
+                                    settings.appOffsetYDp, -24f, 24f, 4f
+                                ) { update(settings.copy(appOffsetYDp = it)) }
+                                BarStepSetting(
+                                    Icons.Rounded.Apps, "Separación horizontal de apps",
                                     "${settings.appSpacingDp.roundToInt()} dp",
-                                    settings.appSpacingDp, 8f, 40f, 2f) { update(settings.copy(appSpacingDp = it)) }
-                                BarStepSetting(Icons.Rounded.PlayCircle, "Altura de Continuar viendo",
-                                    "${settings.watchHeightDp.roundToInt()} dp",
-                                    settings.watchHeightDp, 120f, 184f, 4f) { update(settings.copy(watchHeightDp = it)) }
-                                BarStepSetting(Icons.Rounded.PlayCircle, "Posición vertical de Continuar viendo",
-                                    "${settings.watchOffsetYDp.roundToInt()} dp",
-                                    settings.watchOffsetYDp, -24f, 24f, 4f) { update(settings.copy(watchOffsetYDp = it)) }
-                                BarStepSetting(Icons.Rounded.PlayCircle, "Separación horizontal de Continuar viendo",
-                                    "${settings.watchSpacingDp.roundToInt()} dp",
-                                    settings.watchSpacingDp, 8f, 40f, 2f) { update(settings.copy(watchSpacingDp = it)) }
-                                BarStepSetting(Icons.Rounded.Apps, "Separación vertical entre filas",
-                                    "${settings.rowsGapDp.roundToInt()} dp",
-                                    settings.rowsGapDp, 16f, 48f, 2f) { update(settings.copy(rowsGapDp = it)) }
-                                Text("Las filas evitan solaparse automáticamente. Las medidas usan el lienzo 1280 × 720. Apps sin esmerilado; Continuar viendo y barra lateral con cristal.",
-                                    Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall,
-                                    color = scheme.onSurfaceVariant)
-                                ToggleSetting(Icons.Rounded.Apps, "Incluir apps móviles",
+                                    settings.appSpacingDp, 8f, 40f, 2f
+                                ) { update(settings.copy(appSpacingDp = it)) }
+                                ToggleSetting(
+                                    Icons.Rounded.Apps, "Incluir apps móviles",
                                     "Algunas requieren ratón o no admiten mando",
-                                    settings.includeMobile) { update(settings.copy(includeMobile = it)) }
-                                CycleSetting(Icons.Rounded.Category, "Forma de los íconos", settings.iconShape.title,
-                                    LauncherIconShape.entries.toList(), settings.iconShape) { update(settings.copy(iconShape = it)) }
-                                SettingsControl(Icons.Rounded.Apps, "Aplicación a personalizar", selectedApp?.label ?: "No hay aplicaciones",
+                                    settings.includeMobile
+                                ) { update(settings.copy(includeMobile = it)) }
+                                CycleSetting(
+                                    Icons.Rounded.Category, "Forma de los íconos", settings.iconShape.title,
+                                    LauncherIconShape.entries.toList(), settings.iconShape
+                                ) { update(settings.copy(iconShape = it)) }
+                                SettingsControl(
+                                    Icons.Rounded.Apps, "Aplicación a personalizar",
+                                    selectedApp?.label ?: "No hay aplicaciones",
                                     onPrevious = {
-                                        if (orderedApps.isNotEmpty()) selectedPackage = orderedApps[Math.floorMod(orderedApps.indexOf(selectedApp) - 1, orderedApps.size)].packageName
-                                    }, onNext = {
-                                        if (orderedApps.isNotEmpty()) selectedPackage = orderedApps[(orderedApps.indexOf(selectedApp) + 1) % orderedApps.size].packageName
-                                    }, enabled = orderedApps.isNotEmpty())
-                                SettingsAction(Icons.Rounded.Edit, "Asignar ícono personalizado", selectedApp?.packageName ?: "Selecciona una aplicación",
-                                    enabled = selectedApp != null) {
+                                        if (orderedApps.isNotEmpty()) selectedPackage =
+                                            orderedApps[Math.floorMod(orderedApps.indexOf(selectedApp) - 1, orderedApps.size)].packageName
+                                    },
+                                    onNext = {
+                                        if (orderedApps.isNotEmpty()) selectedPackage =
+                                            orderedApps[(orderedApps.indexOf(selectedApp) + 1) % orderedApps.size].packageName
+                                    },
+                                    enabled = orderedApps.isNotEmpty()
+                                )
+                                SettingsAction(
+                                    Icons.Rounded.Edit, "Asignar ícono personalizado",
+                                    selectedApp?.packageName ?: "Selecciona una aplicación",
+                                    enabled = selectedApp != null
+                                ) {
                                     pendingIconPackage = selectedApp?.packageName
                                     runCatching { iconPicker.launch(arrayOf("image/*")) }.onFailure {
                                         pendingIconPackage = null; toast("No hay selector de documentos compatible en este TV.")
                                     }
                                 }
-                                SettingsAction(Icons.Rounded.Restore, "Restablecer ícono original", "Solo cambia la aplicación seleccionada",
-                                    enabled = selectedApp?.packageName in settings.customIcons.keys) {
+                                SettingsAction(
+                                    Icons.Rounded.Restore, "Restablecer ícono original",
+                                    "Solo cambia la aplicación seleccionada",
+                                    enabled = selectedApp?.packageName in settings.customIcons.keys
+                                ) {
                                     selectedApp?.let { save(settings.copy(customIcons = settings.customIcons - it.packageName)) }
                                 }
                             }
 
-                            SettingsGroup("6. Sistema, launcher y actualizaciones") {
+                            SettingsGroup("6. Continuar viendo") {
+                                Text(
+                                    "La fila siempre es horizontal. La opción Horizontal usa la miniatura 16:9; la Vertical usa el poster 2:3. Los datos reales provienen de TvContract.WatchNextPrograms; si el proveedor no expone nada, se usa la lista de demostración.",
+                                    Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant
+                                )
+                                CycleSetting(
+                                    Icons.Rounded.ViewAgenda, "Orientación de tarjeta",
+                                    settings.watchLayout.title,
+                                    WatchLayout.entries.toList(), settings.watchLayout
+                                ) { update(settings.copy(watchLayout = it)) }
+                                BarStepSetting(
+                                    Icons.Rounded.PlayCircle, "Altura de Continuar viendo (horizontal)",
+                                    "${settings.watchHeightDp.roundToInt()} dp",
+                                    settings.watchHeightDp, 120f, 184f, 4f
+                                ) { update(settings.copy(watchHeightDp = it)) }
+                                BarStepSetting(
+                                    Icons.Rounded.PlayCircle, "Posición vertical de Continuar viendo",
+                                    "${settings.watchOffsetYDp.roundToInt()} dp",
+                                    settings.watchOffsetYDp, -24f, 24f, 4f
+                                ) { update(settings.copy(watchOffsetYDp = it)) }
+                                BarStepSetting(
+                                    Icons.Rounded.PlayCircle, "Separación horizontal de Continuar viendo",
+                                    "${settings.watchSpacingDp.roundToInt()} dp",
+                                    settings.watchSpacingDp, 8f, 40f, 2f
+                                ) { update(settings.copy(watchSpacingDp = it)) }
+                                BarStepSetting(
+                                    Icons.Rounded.Apps, "Separación vertical entre filas",
+                                    "${settings.rowsGapDp.roundToInt()} dp",
+                                    settings.rowsGapDp, 16f, 48f, 2f
+                                ) { update(settings.copy(rowsGapDp = it)) }
+                                Text(
+                                    "Las filas evitan solaparse automáticamente. Tarjetas de apps sin desenfoque (superficie sólida); Continuar viendo y barra lateral con cristal.",
+                                    Modifier.padding(horizontal = 12.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant
+                                )
+                            }
+
+                            SettingsGroup("7. Sistema, launcher y actualizaciones") {
                                 Text(
                                     "Las siguientes acciones abren pantallas del sistema. Son seguras: no desinstalan nada por sí solas.",
                                     Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = scheme.onSurfaceVariant
                                 )
-                                SettingsAction(Icons.Rounded.Home, "Cambiar launcher / Volver al inicio anterior",
-                                    "Abre la selección de launcher predeterminado (ACTION_HOME_SETTINGS)") {
-                                    val intent = Intent(Settings.ACTION_HOME_SETTINGS)
-                                    runCatching { context.startActivity(intent) }.onFailure {
-                                        runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }.onFailure {
-                                            toast("Este dispositivo no permite abrir la configuración del launcher.")
+                                SettingsAction(
+                                    Icons.Rounded.Home, "Cambiar launcher / Volver al inicio anterior",
+                                    "Abre la selección de launcher predeterminado (ACTION_HOME_SETTINGS)"
+                                ) {
+                                    runCatching { context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
+                                        .onFailure {
+                                            runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
+                                                .onFailure { toast("Este dispositivo no permite abrir la configuración del launcher.") }
                                         }
-                                    }
                                 }
-                                SettingsAction(Icons.Rounded.Settings, "Ajustes de la aplicación / Desactivar",
-                                    "Abre la ficha de esta app en el sistema (ACTION_APPLICATION_DETAILS_SETTINGS)") {
-                                    val intent = Intent(
-                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                        Uri.parse("package:${context.packageName}")
-                                    )
-                                    runCatching { context.startActivity(intent) }.onFailure {
-                                        toast("No se pudo abrir la configuración de la app.")
-                                    }
+                                SettingsAction(
+                                    Icons.Rounded.Settings, "Ajustes de la aplicación / Desactivar",
+                                    "Abre la ficha de esta app en el sistema (ACTION_APPLICATION_DETAILS_SETTINGS)"
+                                ) {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                Uri.parse("package:${context.packageName}"))
+                                        )
+                                    }.onFailure { toast("No se pudo abrir la configuración de la app.") }
                                 }
-                                SettingsAction(Icons.Rounded.Restore, "Restablecer configuración",
-                                    "Restablece apariencia, filtros e íconos; conserva favoritos") {
-                                    resetConfirmation = true
-                                }
-                                Text("Versión instalada: ${version.first} (${version.second})",
-                                    Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium,
-                                    color = scheme.onSurface)
+                                SettingsAction(
+                                    Icons.Rounded.Restore, "Restablecer configuración",
+                                    "Restablece apariencia, filtros e íconos; conserva favoritos"
+                                ) { resetConfirmation = true }
+                                Text(
+                                    "Versión instalada: ${version.first} (${version.second})",
+                                    Modifier.padding(12.dp),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = scheme.onSurface
+                                )
                                 SettingsAction(
                                     Icons.Rounded.SystemUpdate,
                                     if (checking) "Comprobando…" else "Comprobar actualizaciones",
-                                    status,
-                                    enabled = !checking
+                                    status, enabled = !checking
                                 ) {
                                     if (updateManifestUrl == null) {
                                         status = "Sin servidor configurado. Consulta la ficha de la tienda."
@@ -653,13 +784,15 @@ fun LauncherSettingsScreen(
                                     }
                                 }
                                 availableUrl?.let { url ->
-                                    SettingsAction(Icons.Rounded.OpenInNew, "Abrir actualización",
-                                        "Abre la página HTTPS; no instala APK automáticamente") {
-                                        launchIntent(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                                    }
+                                    SettingsAction(
+                                        Icons.Rounded.OpenInNew, "Abrir actualización",
+                                        "Abre la página HTTPS; no instala APK automáticamente"
+                                    ) { launchIntent(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
                                 }
-                                SettingsAction(Icons.Rounded.Shop, "Ver ficha en Google Play",
-                                    "Disponibilidad según cómo distribuyas tu app") {
+                                SettingsAction(
+                                    Icons.Rounded.Shop, "Ver ficha en Google Play",
+                                    "Disponibilidad según cómo distribuyas tu app"
+                                ) {
                                     val market = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=${context.packageName}"))
                                     runCatching { context.startActivity(market) }.onFailure {
                                         launchIntent(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=${context.packageName}")))
@@ -671,15 +804,19 @@ fun LauncherSettingsScreen(
 
                     Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("Vista previa en vivo", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-                        Text("Siempre visible · cada cambio se aplica al instante",
-                            style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                        Text(
+                            "Siempre visible · cada cambio se aplica al instante",
+                            style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant
+                        )
                         LauncherLivePreview(
                             settings, selectedApp, orderedApps,
                             Modifier.weight(1f).fillMaxWidth(),
                             originalWallpaper
                         )
-                        Text("↑ ↓ Navegar   ·   ← → Ajustar   ·   OK Cambiar / Elegir   ·   Atrás Volver",
-                            style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                        Text(
+                            "↑ ↓ Navegar   ·   ← → Ajustar   ·   OK Cambiar / Elegir   ·   Atrás Volver",
+                            style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -694,12 +831,13 @@ fun LauncherSettingsScreen(
     }
 }
 
-/** Fila seleccionable con icono + título, reutilizada por varias tarjetas. */
 @Composable
 private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
-        .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(20.dp)).padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(
+        Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(20.dp)).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
         Text(title, Modifier.padding(8.dp), style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.primary)
         content()
@@ -714,12 +852,15 @@ private fun SettingsAction(
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(12.dp)
     val colors = MaterialTheme.colorScheme
-    Row(modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.clip(shape)
-        .background(if (focused) colors.primary.copy(alpha = .16f) else Color.Transparent)
-        .border(2.dp, if (focused) colors.primary else Color.Transparent, shape)
-        .semantics { role = Role.Button; contentDescription = "$title. $subtitle" }
-        .clickable(enabled = enabled, onClick = onClick).padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(
+        modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.clip(shape)
+            .background(if (focused) colors.primary.copy(alpha = .16f) else Color.Transparent)
+            .border(2.dp, if (focused) colors.primary else Color.Transparent, shape)
+            .semantics { role = Role.Button; contentDescription = "$title. $subtitle" }
+            .clickable(enabled = enabled, onClick = onClick).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         Icon(icon, null, tint = colors.primary.copy(alpha = if (enabled) 1f else .4f), modifier = Modifier.size(24.dp))
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge,
@@ -727,35 +868,43 @@ private fun SettingsAction(
             Text(subtitle, style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
-        if (trailing != null) trailing() else Icon(Icons.Rounded.ChevronRight, null,
+        if (trailing != null) trailing()
+        else Icon(Icons.Rounded.ChevronRight, null,
             tint = colors.onSurfaceVariant.copy(alpha = if (enabled) 1f else .3f))
     }
 }
 
 @Composable
-private fun SettingsControl(icon: ImageVector, title: String, value: String, onPrevious: () -> Unit,
-    onNext: () -> Unit, enabled: Boolean = true) {
-    SettingsAction(icon, title, "$value · ← / → para ajustar", enabled = enabled,
+private fun SettingsControl(
+    icon: ImageVector, title: String, value: String,
+    onPrevious: () -> Unit, onNext: () -> Unit, enabled: Boolean = true
+) {
+    SettingsAction(
+        icon, title, "$value · ← / → para ajustar", enabled = enabled,
         modifier = Modifier.onPreviewKeyEvent { event ->
             if (enabled && event.type == KeyEventType.KeyDown) when (event.key) {
                 Key.DirectionLeft -> { onPrevious(); true }
                 Key.DirectionRight -> { onNext(); true }
                 else -> false
             } else false
-        }, trailing = { Text("‹  ›", color = MaterialTheme.colorScheme.primary) }, onClick = onNext)
+        },
+        trailing = { Text("‹  ›", color = MaterialTheme.colorScheme.primary) },
+        onClick = onNext
+    )
 }
 
 @Composable
-private fun <T> CycleSetting(icon: ImageVector, title: String, value: String,
-    options: List<T>, selected: T, onChange: (T) -> Unit) {
-    SettingsControl(icon, title, value,
+private fun <T> CycleSetting(
+    icon: ImageVector, title: String, value: String,
+    options: List<T>, selected: T, onChange: (T) -> Unit
+) {
+    SettingsControl(
+        icon, title, value,
         onPrevious = { onChange(options[Math.floorMod(options.indexOf(selected) - 1, options.size)]) },
-        onNext = { onChange(options[(options.indexOf(selected) + 1) % options.size]) })
+        onNext = { onChange(options[(options.indexOf(selected) + 1) % options.size]) }
+    )
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Barra horizontal con marcador vertical y valor visible para ajustes numéricos.
-// ─────────────────────────────────────────────────────────────────────────────
 @Composable
 private fun BarStepSetting(
     icon: ImageVector, title: String, valueLabel: String,
@@ -803,24 +952,22 @@ private fun BarStepSetting(
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Selector de color de acento con circulitos (sin flechas < >).
-// ─────────────────────────────────────────────────────────────────────────────
 @Composable
 private fun AccentCirclePicker(selected: LauncherAccent, onChange: (LauncherAccent) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             Icon(Icons.Rounded.Palette, null, tint = colors.primary, modifier = Modifier.size(24.dp))
             Column(Modifier.weight(1f)) {
                 Text("Color de acento", style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
                 Text("Pulsa OK o ← → para elegir", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
         }
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             LauncherAccent.entries.forEach { accent ->
                 AccentCircle(accent, accent == selected, onChange)
             }
@@ -838,43 +985,27 @@ private fun AccentCircle(accent: LauncherAccent, selected: Boolean, onClick: (La
             .semantics { role = Role.Button; contentDescription = accent.title },
         contentAlignment = Alignment.Center
     ) {
-        val size = when {
-            focused -> 46.dp
-            selected -> 44.dp
-            else -> 40.dp
-        }
+        val size = when { focused -> 46.dp; selected -> 44.dp; else -> 40.dp }
         Box(
             Modifier.size(size).clip(CircleShape).background(accent.color)
                 .border(
-                    width = when {
-                        focused -> 3.dp
-                        selected -> 2.dp
-                        else -> 0.dp
-                    },
-                    color = when {
-                        focused -> colors.primary
-                        selected -> Color.White
-                        else -> Color.Transparent
-                    },
+                    width = when { focused -> 3.dp; selected -> 2.dp; else -> 0.dp },
+                    color = when { focused -> colors.primary; selected -> Color.White; else -> Color.Transparent },
                     shape = CircleShape
                 ),
             contentAlignment = Alignment.Center
         ) {
-            if (selected) {
-                Icon(Icons.Rounded.Check, null, tint = Color(0xFF14201D), modifier = Modifier.size(22.dp))
-            }
+            if (selected) Icon(Icons.Rounded.Check, null, tint = Color(0xFF14201D), modifier = Modifier.size(22.dp))
         }
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Selector de tema claro / oscuro con circulitos.
-// ─────────────────────────────────────────────────────────────────────────────
 @Composable
 private fun ThemeCirclePicker(selected: LauncherTheme, onChange: (LauncherTheme) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
         LauncherTheme.entries.forEach { theme ->
             ThemeCircle(theme, theme == selected, onChange)
         }
@@ -890,23 +1021,14 @@ private fun ThemeCircle(theme: LauncherTheme, selected: Boolean, onClick: (Launc
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.width(96.dp).onFocusChanged { focused = it.isFocused }
-            .clickable { onClick(theme) }
-            .padding(4.dp)
+            .clickable { onClick(theme) }.padding(4.dp)
             .semantics { role = Role.Button; contentDescription = theme.title }
     ) {
         Box(
             Modifier.size(56.dp).clip(CircleShape).background(fill)
                 .border(
-                    width = when {
-                        focused -> 3.dp
-                        selected -> 3.dp
-                        else -> 1.dp
-                    },
-                    color = when {
-                        focused -> colors.primary
-                        selected -> colors.primary
-                        else -> colors.outline.copy(alpha = 0.6f)
-                    },
+                    width = when { focused -> 3.dp; selected -> 3.dp; else -> 1.dp },
+                    color = when { focused -> colors.primary; selected -> colors.primary; else -> colors.outline.copy(alpha = .6f) },
                     shape = CircleShape
                 ),
             contentAlignment = Alignment.Center
@@ -923,23 +1045,36 @@ private fun ThemeCircle(theme: LauncherTheme, selected: Boolean, onClick: (Launc
 }
 
 @Composable
-private fun ToggleSetting(icon: ImageVector, title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    SettingsAction(icon, title, "$subtitle · ${if (checked) "Activado" else "Desactivado"}",
-        trailing = { Switch(checked = checked, onCheckedChange = null) }, onClick = { onChange(!checked) })
+private fun ToggleSetting(
+    icon: ImageVector, title: String, subtitle: String,
+    checked: Boolean, onChange: (Boolean) -> Unit
+) {
+    SettingsAction(
+        icon, title, "$subtitle · ${if (checked) "Activado" else "Desactivado"}",
+        trailing = { Switch(checked = checked, onCheckedChange = null) },
+        onClick = { onChange(!checked) }
+    )
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Vista previa fija: refleja todos los ajustes, incluido reloj y tipografía.
-// ─────────────────────────────────────────────────────────────────────────────
+/**
+ * Vista previa fija: refleja tema (incluido el cristal claro/oscuro), tipografía,
+ * tamaño/posición de filas, orientación de tarjetas de Continuar viendo,
+ * ancho del borde, redondeo y nombre de app solo al enfocar.
+ */
 @Composable
 private fun LauncherLivePreview(
-    s: LauncherVisualSettings, selected: LauncherSettingsApp?, apps: List<LauncherSettingsApp>,
-    modifier: Modifier, originalWallpaper: @Composable (Modifier) -> Unit
+    s: LauncherVisualSettings,
+    selected: LauncherSettingsApp?,
+    apps: List<LauncherSettingsApp>,
+    modifier: Modifier,
+    originalWallpaper: @Composable (Modifier) -> Unit
 ) {
     val density = LocalDensity.current
     var origin by remember { mutableStateOf(IntOffset.Zero) }
-    BoxWithConstraints(modifier.clip(RoundedCornerShape(20.dp))
-        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))) {
+    BoxWithConstraints(
+        modifier.clip(RoundedCornerShape(20.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+    ) {
         val scale = min(maxWidth.value / 1280f, maxHeight.value / 720f)
         fun d(value: Float) = (value * scale).dp
         val sceneWidth = d(1280f)
@@ -949,16 +1084,22 @@ private fun LauncherLivePreview(
             s.wallpaperUri.takeIf { s.background == LauncherBackground.CUSTOM },
             with(density) { sceneWidth.roundToPx() },
             with(density) { sceneHeight.roundToPx() },
-            scale,
-            origin = origin, background = background
+            scale, origin = origin, background = background
         )
         val geometry = launcherCardLayout(s)
         val previewFont = remember(s.font, s.importedFontPath) {
             s.font.toFontFamily(s.importedFontPath)
         }
+        val isDark = s.theme == LauncherTheme.DARK
+        val textOnGlass = if (isDark) Color.White else Color(0xFF1B2430)
+        val textOnGlassSecondary = if (isDark) Muted else Color(0xFF536070)
+        val watchLayout = s.watchLayout
+
         Box(Modifier.align(Alignment.Center).size(sceneWidth, sceneHeight)
             .clip(RoundedCornerShape(d(20f)))
-            .onGloballyPositioned { val p = it.positionInRoot(); origin = IntOffset(p.x.roundToInt(), p.y.roundToInt()) }) {
+            .onGloballyPositioned {
+                val p = it.positionInRoot(); origin = IntOffset(p.x.roundToInt(), p.y.roundToInt())
+            }) {
             CompositionLocalProvider(
                 LocalGlassScene provides scene,
                 LocalLauncherVisualSettings provides s,
@@ -966,6 +1107,7 @@ private fun LauncherLivePreview(
                     androidx.compose.material3.LocalTextStyle.current.copy(fontFamily = previewFont)
             ) {
                 background(Modifier.fillMaxSize())
+                // Barra lateral
                 SettingsGlassPanel(Modifier.offset(d(30f), d(162f)).size(d(76f), d(396f))) {
                     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceEvenly, horizontalAlignment = Alignment.CenterHorizontally) {
                         listOf(Icons.Rounded.Home, Icons.Rounded.Star, Icons.Rounded.Settings).forEach { icon ->
@@ -973,15 +1115,18 @@ private fun LauncherLivePreview(
                         }
                     }
                 }
+                // Panel de saludo
                 SettingsGlassPanel(Modifier.offset(d(138f), d(42f)).size(d(640f), d(104f))) {
                     Column(Modifier.padding(d(20f))) {
-                        Text("Tu Android TV", fontSize = (28f * scale).sp, color = Color.White)
-                        Text("Vista previa del launcher", fontSize = (15f * scale).sp, color = Muted)
+                        Text("Tu Android TV", fontSize = (28f * scale).sp, color = textOnGlass)
+                        Text("Vista previa del launcher", fontSize = (15f * scale).sp, color = textOnGlassSecondary)
                     }
                 }
-                // Reloj y fecha en la esquina superior derecha también en la vista previa.
+                // Reloj
                 LauncherClock(
                     scale = scale,
+                    primary = textOnGlass,
+                    secondary = textOnGlassSecondary,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(end = d(34f), top = d(42f))
@@ -989,40 +1134,98 @@ private fun LauncherLivePreview(
                 )
                 Text("Continuar viendo", Modifier.offset(d(138f), d(geometry.watchTop - 40f)),
                     color = Color.White, fontSize = (22f * scale).sp)
-                Row(Modifier.offset(d(146f), d(geometry.watchTop + 8f)), horizontalArrangement = Arrangement.spacedBy(d(s.watchSpacingDp))) {
+                // Fila de Continuar viendo
+                val watchCardW = if (watchLayout == WatchLayout.HORIZONTAL) 346f else 180f
+                val watchCardH = if (watchLayout == WatchLayout.HORIZONTAL) s.watchHeightDp else 280f
+                Row(
+                    Modifier.offset(d(146f), d(geometry.watchTop + 8f)),
+                    horizontalArrangement = Arrangement.spacedBy(d(s.watchSpacingDp))
+                ) {
                     repeat(2) { index ->
-                        SettingsGlassPanel(Modifier.size(d(346f), d(s.watchHeightDp)), focused = index == 0) {
-                            Row(Modifier.fillMaxSize().padding(d(14f)), horizontalArrangement = Arrangement.spacedBy(d(16f))) {
-                                Box(Modifier.width(d(100f)).fillMaxHeight().clip(RoundedCornerShape(d(17f)))
-                                    .background(s.accent.color.copy(alpha = .35f)), contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Rounded.PlayCircle, null, tint = Color.White, modifier = Modifier.size(d(38f)))
-                                }
-                                Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
-                                    Column {
-                                        Text("Tu serie", color = Color.White, fontSize = (18f * scale).sp, maxLines = 1)
-                                        Text("Episodio de ejemplo", color = Muted, fontSize = (12f * scale).sp, maxLines = 1)
+                        SettingsGlassPanel(Modifier.size(d(watchCardW), d(watchCardH)), focused = index == 0) {
+                            if (watchLayout == WatchLayout.HORIZONTAL) {
+                                Row(Modifier.fillMaxSize().padding(d(14f)),
+                                    horizontalArrangement = Arrangement.spacedBy(d(16f))) {
+                                    Box(Modifier.width(d(150f)).fillMaxHeight()
+                                        .clip(RoundedCornerShape(d(14f)))
+                                        .background(s.accent.color.copy(alpha = .35f)),
+                                        contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Rounded.PlayCircle, null, tint = Color.White,
+                                            modifier = Modifier.size(d(38f)))
                                     }
+                                    Column(Modifier.weight(1f).fillMaxHeight(),
+                                        verticalArrangement = Arrangement.SpaceBetween) {
+                                        Column {
+                                            Text("Tu serie", color = Color.White, fontSize = (18f * scale).sp, maxLines = 1)
+                                            Text("Episodio de ejemplo", color = Muted, fontSize = (12f * scale).sp, maxLines = 1)
+                                        }
+                                        LinearProgressIndicator(progress = { .55f }, color = s.accent.color,
+                                            modifier = Modifier.fillMaxWidth().height(d(4f)))
+                                    }
+                                }
+                            } else {
+                                Column(Modifier.fillMaxSize().padding(d(10f)),
+                                    verticalArrangement = Arrangement.spacedBy(d(6f))) {
+                                    Box(Modifier.fillMaxWidth().weight(1f)
+                                        .clip(RoundedCornerShape(d(14f)))
+                                        .background(s.accent.color.copy(alpha = .35f)),
+                                        contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Rounded.PlayCircle, null, tint = Color.White,
+                                            modifier = Modifier.size(d(48f)))
+                                    }
+                                    Text("Tu serie", color = Color.White, fontSize = (14f * scale).sp, maxLines = 1)
+                                    Text("Capítulo 1", color = Muted, fontSize = (10f * scale).sp, maxLines = 1)
                                     LinearProgressIndicator(progress = { .55f }, color = s.accent.color,
-                                        modifier = Modifier.fillMaxWidth().height(d(4f)))
+                                        modifier = Modifier.fillMaxWidth().height(d(3f)))
                                 }
                             }
                         }
                     }
                 }
-                Text("Apps", Modifier.offset(d(138f), d(geometry.appsTop - 40f)), color = Color.White, fontSize = (22f * scale).sp)
+                // Fila de Apps (rectangulares, nombre solo al enfocar)
+                Text("Apps", Modifier.offset(d(138f), d(geometry.appsTop - 40f)),
+                    color = Color.White, fontSize = (22f * scale).sp)
                 val samples = (listOfNotNull(selected) + apps).distinctBy { it.packageName }.take(5)
-                Row(Modifier.offset(d(146f), d(geometry.appsTop + 8f)), horizontalArrangement = Arrangement.spacedBy(d(s.appSpacingDp))) {
+                val cardShape = RoundedCornerShape((s.cornerDp.coerceAtMost(14f) * scale).dp)
+                val labelHeight = (22 * scale).dp
+                Row(
+                    Modifier.offset(d(146f), d(geometry.appsTop + 8f)),
+                    horizontalArrangement = Arrangement.spacedBy(d(s.appSpacingDp))
+                ) {
                     repeat(if (samples.isEmpty()) 3 else samples.size) { index ->
                         val app = samples.getOrNull(index)
-                        SettingsAppPanel(Modifier.size(d(130f), d(s.appHeightDp)), focused = index == 0) {
-                            Column(Modifier.fillMaxSize().padding(d(13f)), horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.SpaceBetween) {
-                                if (app == null) Icon(Icons.Rounded.Apps, null, tint = s.accent.color, modifier = Modifier.size(d(67f)))
-                                else AsyncImage(s.customIcons[app.packageName] ?: app.icon, null,
-                                    modifier = Modifier.size(d(67f)).clip(s.iconShape.shape()),
-                                    contentScale = androidx.compose.ui.layout.ContentScale.Fit)
-                                Text(app?.label ?: "Aplicación", color = Color.White, fontSize = (13f * scale).sp,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val isFocused = index == 0
+                        Column(Modifier.size(d(130f), d(s.appHeightDp)),
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(
+                                Modifier.weight(1f).fillMaxWidth().clip(cardShape)
+                                    .background(if (isFocused) Color(0xFF263749) else Color(0xFF17212B))
+                                    .then(
+                                        if (isFocused || s.borderDp > 0f) Modifier.border(
+                                            (if (isFocused) max(2f, s.borderDp) else s.borderDp).times(scale).dp,
+                                            if (isFocused) s.accent.color else Color.White.copy(alpha = .18f),
+                                            cardShape
+                                        ) else Modifier
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (app == null) Icon(Icons.Rounded.Apps, null, tint = s.accent.color,
+                                    modifier = Modifier.size(d(60f)))
+                                else AsyncImage(
+                                    model = s.customIcons[app.packageName] ?: app.icon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(d(60f)),
+                                    contentScale = ContentScale.Fit
+                                )
+                            }
+                            Box(Modifier.fillMaxWidth().height(labelHeight), contentAlignment = Alignment.Center) {
+                                if (isFocused) Text(
+                                    app?.label ?: "Aplicación",
+                                    color = Color.White,
+                                    fontSize = (12f * scale).sp,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = d(4f))
+                                )
                             }
                         }
                     }
@@ -1032,9 +1235,6 @@ private fun LauncherLivePreview(
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Utilidades
-// ─────────────────────────────────────────────────────────────────────────────
 private fun queryDisplayName(context: Context, uri: Uri): String? = runCatching {
     context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
         val col = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
@@ -1045,7 +1245,8 @@ private fun queryDisplayName(context: Context, uri: Uri): String? = runCatching 
 @Suppress("DEPRECATION")
 private fun installedLauncherVersion(context: Context): Pair<String, Long> {
     val info = context.packageManager.getPackageInfo(context.packageName, 0)
-    return (info.versionName ?: "Sin nombre") to if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+    return (info.versionName ?: "Sin nombre") to
+        if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
 }
 
 private fun fetchLauncherUpdate(manifestUrl: String, installedCode: Long): Pair<String, String?> {
