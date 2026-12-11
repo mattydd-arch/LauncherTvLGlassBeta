@@ -9,7 +9,12 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.media.tv.TvContract
+import android.content.pm.PackageManager
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import androidx.tvprovider.media.tv.TvContractCompat
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -61,71 +66,96 @@ import kotlin.math.roundToInt
 
 private enum class Section { HOME, FAVORITES, GAMES }
 
-/** Media adicional para los elementos de Watch Next (URLs de artwork + intent real). */
-data class WatchMedia(
-    val thumbnailUrl: String?,
-    val posterUrl: String?,
-    val intentUri: String?
+/** Modelo local: no depende de proveedores de demostración ni de WatchItem externos. */
+private data class LauncherWatchItem(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val platform: String,
+    val progress: Float
 )
 
-/**
- * Lee los programas de Watch Next del proveedor real.
- * Devuelve items + mapa de media adicional. Si falla (permisos/API) devuelve vacío.
- */
-@Suppress("Range")
-private fun loadWatchNext(context: Context): Pair<List<WatchItem>, Map<String, WatchMedia>> {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return emptyList<WatchItem>() to emptyMap()
-    val items = mutableListOf<WatchItem>()
+private data class WatchMedia(
+    val thumbnailUrl: String?,
+    val posterUrl: String?,
+    val intentUri: String
+)
+
+/** Conserva el deep link y sus extras; no habilita URI_ALLOW_UNSAFE. */
+private fun watchNextIntent(uri: String): Intent? = runCatching {
+    Intent.parseUri(uri, Intent.URI_INTENT_SCHEME).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+}.getOrNull()
+
+private fun canOpenWatchNext(context: Context, uri: String): Boolean {
+    val intent = watchNextIntent(uri) ?: return false
+    return runCatching {
+        val activity = context.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo
+        activity != null && activity.enabled &&
+            (activity.exported || activity.packageName == context.packageName)
+    }.getOrDefault(false)
+}
+
+private fun launchWatchNext(context: Context, uri: String): Boolean {
+    val intent = watchNextIntent(uri) ?: return false
+    return runCatching { context.startActivity(intent) }.isSuccess
+}
+
+/** Android TV 8+: solo filas reales, visibles y con una actividad resoluble. */
+private fun loadWatchNext(context: Context): Pair<List<LauncherWatchItem>, Map<String, WatchMedia>> {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return emptyList<LauncherWatchItem>() to emptyMap()
+    val items = mutableListOf<LauncherWatchItem>()
     val media = mutableMapOf<String, WatchMedia>()
     try {
         val projection = arrayOf(
-            TvContract.WatchNextPrograms._ID,
-            TvContract.WatchNextPrograms.COLUMN_TITLE,
-            TvContract.WatchNextPrograms.COLUMN_SHORT_DESCRIPTION,
-            TvContract.WatchNextPrograms.COLUMN_POSTER_ART_URI,
-            TvContract.WatchNextPrograms.COLUMN_THUMBNAIL_URI,
-            TvContract.WatchNextPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS,
-            TvContract.WatchNextPrograms.COLUMN_DURATION_MILLIS,
-            TvContract.WatchNextPrograms.COLUMN_INTENT_URI
+            TvContractCompat.WatchNextPrograms._ID,
+            TvContractCompat.WatchNextPrograms.COLUMN_TITLE,
+            TvContractCompat.WatchNextPrograms.COLUMN_SHORT_DESCRIPTION,
+            TvContractCompat.WatchNextPrograms.COLUMN_POSTER_ART_URI,
+            TvContractCompat.WatchNextPrograms.COLUMN_THUMBNAIL_URI,
+            TvContractCompat.WatchNextPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS,
+            TvContractCompat.WatchNextPrograms.COLUMN_DURATION_MILLIS,
+            TvContractCompat.WatchNextPrograms.COLUMN_INTENT_URI,
+            TvContractCompat.WatchNextPrograms.COLUMN_BROWSABLE,
+            TvContractCompat.WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS
         )
         context.contentResolver.query(
-            TvContract.WatchNextPrograms.CONTENT_URI,
-            projection, null, null, null
+            TvContractCompat.WatchNextPrograms.CONTENT_URI,
+            projection, null, null,
+            "${TvContractCompat.WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS} DESC"
         )?.use { c ->
-            val idI = c.getColumnIndex(TvContract.WatchNextPrograms._ID)
-            val titleI = c.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_TITLE)
-            val descI = c.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_SHORT_DESCRIPTION)
-            val posterI = c.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_POSTER_ART_URI)
-            val thumbI = c.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_THUMBNAIL_URI)
-            val posI = c.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS)
-            val durI = c.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_DURATION_MILLIS)
-            val intentI = c.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_INTENT_URI)
+            val idI = c.getColumnIndexOrThrow(TvContractCompat.WatchNextPrograms._ID)
+            val titleI = c.getColumnIndexOrThrow(TvContractCompat.WatchNextPrograms.COLUMN_TITLE)
+            val descI = c.getColumnIndexOrThrow(TvContractCompat.WatchNextPrograms.COLUMN_SHORT_DESCRIPTION)
+            val posterI = c.getColumnIndexOrThrow(TvContractCompat.WatchNextPrograms.COLUMN_POSTER_ART_URI)
+            val thumbI = c.getColumnIndexOrThrow(TvContractCompat.WatchNextPrograms.COLUMN_THUMBNAIL_URI)
+            val posI = c.getColumnIndexOrThrow(TvContractCompat.WatchNextPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS)
+            val durI = c.getColumnIndexOrThrow(TvContractCompat.WatchNextPrograms.COLUMN_DURATION_MILLIS)
+            val intentI = c.getColumnIndexOrThrow(TvContractCompat.WatchNextPrograms.COLUMN_INTENT_URI)
+            val browsableI = c.getColumnIndexOrThrow(TvContractCompat.WatchNextPrograms.COLUMN_BROWSABLE)
             while (c.moveToNext()) {
-                val id = if (idI >= 0) c.getLong(idI).toString() else continue
-                val title = if (titleI >= 0) (c.getString(titleI) ?: continue) else continue
-                val desc = if (descI >= 0) c.getString(descI) ?: "" else ""
-                val poster = if (posterI >= 0) c.getString(posterI) else null
-                val thumb = if (thumbI >= 0) c.getString(thumbI) else null
-                val pos = if (posI >= 0) c.getLong(posI) else 0L
-                val dur = if (durI >= 0) c.getLong(durI) else 0L
-                val intent = if (intentI >= 0) c.getString(intentI) else null
-                val progress = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
-                val key = "wn_$id"
-                items.add(
-                    WatchItem(
-                        id = key,
-                        title = title,
-                        subtitle = desc,
-                        platform = "Watch Next",
-                        progress = progress,
-                        accent = 0xFF80DEEA.toLong()
-                    )
-                )
+                if (!c.isNull(browsableI) && c.getInt(browsableI) == 0) continue
+                val title = c.getString(titleI)?.takeIf { it.isNotBlank() } ?: continue
+                val intent = c.getString(intentI)?.takeIf { it.isNotBlank() } ?: continue
+                if (!canOpenWatchNext(context, intent)) continue
+                val poster = c.getString(posterI)?.takeIf { it.isNotBlank() }
+                val thumb = c.getString(thumbI)?.takeIf { it.isNotBlank() }
+                val pos = c.getLong(posI).coerceAtLeast(0L)
+                val dur = c.getLong(durI)
+                val key = "wn_${c.getLong(idI)}"
+                items.add(LauncherWatchItem(
+                    id = key, title = title, subtitle = c.getString(descI).orEmpty(),
+                    platform = "Watch Next",
+                    progress = if (dur > 0L) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
+                ))
                 media[key] = WatchMedia(thumb, poster, intent)
             }
         }
-    } catch (_: Throwable) {
-        // Sin permiso o proveedor no disponible: se usará la demo como respaldo.
+    } catch (e: SecurityException) {
+        Log.w("LauncherWatchNext", "El proveedor no autoriza leer Watch Next", e)
+    } catch (e: Exception) {
+        Log.w("LauncherWatchNext", "Watch Next no disponible", e)
     }
     return items to media
 }
@@ -137,7 +167,7 @@ fun LauncherScreen() {
     val prefs = remember { LauncherPreferences(context) }
     val scope = rememberCoroutineScope()
     var apps by remember { mutableStateOf(emptyList<TvApp>()) }
-    var watching by remember { mutableStateOf(emptyList<WatchItem>()) }
+    var watching by remember { mutableStateOf(emptyList<LauncherWatchItem>()) }
     var watchMedia by remember { mutableStateOf<Map<String, WatchMedia>>(emptyMap()) }
     var loading by remember { mutableStateOf(true) }
     var refresh by remember { mutableIntStateOf(0) }
@@ -162,7 +192,6 @@ fun LauncherScreen() {
     var lastApp by remember { mutableStateOf<String?>(null) }
     var restoreApp by remember { mutableStateOf<String?>(null) }
     var focusEpoch by remember { mutableIntStateOf(0) }
-    var message by remember { mutableStateOf<String?>(null) }
     val dockFocus = remember { List(5) { FocusRequester() } }
     val watchFocus = remember(watching) { watching.map { FocusRequester() } }
     val displayed = remember(apps, favorites, section, search) {
@@ -174,6 +203,7 @@ fun LauncherScreen() {
     }
     val appFocus = remember(displayed.map { it.packageName }) { displayed.associate { it.packageName to FocusRequester() } }
     val appsState = rememberLazyListState()
+    val watchState = rememberLazyListState()
     fun notify(text: String) { Toast.makeText(context, text, Toast.LENGTH_SHORT).show() }
     fun dismissDialog() { dialog = null; actionApp = null; focusEpoch++ }
     fun persistFavorites(value: List<String>) { favorites = value; prefs.favorites = value }
@@ -183,24 +213,39 @@ fun LauncherScreen() {
                 appsState.scrollToItem(0)
                 withFrameNanos { }
                 runCatching { appFocus[displayed.first().packageName]?.requestFocus() }
-            } else if (watchFocus.isNotEmpty()) runCatching { watchFocus.first().requestFocus() }
+            } else if (watchFocus.isNotEmpty()) {
+                watchState.scrollToItem(0)
+                withFrameNanos { }
+                runCatching { watchFocus.first().requestFocus() }
+            }
             else runCatching { dockFocus.first().requestFocus() }
         }
     }
 
-    // Carga apps + Watch Next (real; demo como respaldo).
+    // Carga real: la ausencia de programas nunca crea tarjetas ficticias.
     LaunchedEffect(refresh, includeMobile) {
         loading = true
-        apps = withContext(Dispatchers.IO) { discoverApps(context, includeMobile) }
-        val (realItems, realMedia) = withContext(Dispatchers.IO) { loadWatchNext(context) }
-        if (realItems.isNotEmpty()) {
-            watching = realItems
+        try {
+            apps = withContext(Dispatchers.IO) { discoverApps(context, includeMobile) }
+            val (realItems, realMedia) = withContext(Dispatchers.IO) { loadWatchNext(context) }
             watchMedia = realMedia
-        } else {
-            watching = DemoContinueWatchingProvider().load()
-            watchMedia = emptyMap()
+            watching = realItems
+        } finally {
+            loading = false
         }
-        loading = false
+    }
+    DisposableEffect(context) {
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) { refresh++ }
+        }
+        val registered = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && runCatching {
+            context.contentResolver.registerContentObserver(
+                TvContractCompat.WatchNextPrograms.CONTENT_URI, true, observer
+            )
+        }.isSuccess
+        onDispose {
+            if (registered) context.contentResolver.unregisterContentObserver(observer)
+        }
     }
     DisposableEffect(context, lifecycle) {
         val receiver = object : BroadcastReceiver() {
@@ -351,12 +396,13 @@ fun LauncherScreen() {
             val watchCardH = if (watchLayout == WatchLayout.HORIZONTAL) visualSettings.watchHeightDp else 280f
             val watchRowH = watchCardH + 16f
             Text("Continuar viendo", Modifier.offset(x0 + d(138), y0 + df(cardLayout.watchTop - 40f)),
-                fontSize = (22 * scale).sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-            Text(if (watchMedia.isNotEmpty()) "WATCH NEXT" else "DEMOSTRACIÓN",
+                fontSize = (22 * scale).sp, fontWeight = FontWeight.SemiBold, color = textOnGlass)
+            Text(if (watching.isNotEmpty()) "WATCH NEXT" else "",
                 Modifier.offset(x0 + d(1025), y0 + df(cardLayout.watchTop - 34f)),
-                fontSize = (11 * scale).sp, color = Muted)
+                fontSize = (11 * scale).sp, color = textOnGlassSecondary)
             LazyRow(
                 Modifier.offset(x0 + d(138), y0 + df(cardLayout.watchTop)).size(d(1094), df(watchRowH)),
+                state = watchState,
                 contentPadding = PaddingValues(d(8)),
                 horizontalArrangement = Arrangement.spacedBy(df(visualSettings.watchSpacingDp))
             ) {
@@ -373,32 +419,58 @@ fun LauncherScreen() {
                                 right = if (index == watching.lastIndex) FocusRequester.Cancel else watchFocus[index + 1]
                                 up = FocusRequester.Cancel
                             }
-                            .onPreviewKeyEvent {
-                                if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionDown) {
-                                    scope.launch {
-                                        val target = displayed.getOrNull(min(index, displayed.lastIndex))
-                                        if (target != null) {
-                                            appsState.scrollToItem(min(index, displayed.lastIndex))
-                                            withFrameNanos { }
-                                            runCatching { appFocus[target.packageName]?.requestFocus() }
-                                        } else runCatching { dockFocus[0].requestFocus() }
+                            .onPreviewKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyDown) false
+                                else when (event.key) {
+                                    Key.DirectionDown -> {
+                                        scope.launch {
+                                            val targetIndex = min(index, displayed.lastIndex)
+                                            val target = displayed.getOrNull(targetIndex)
+                                            if (target != null) {
+                                                appsState.scrollToItem(targetIndex)
+                                                withFrameNanos { }
+                                                runCatching { appFocus[target.packageName]?.requestFocus() }
+                                            } else runCatching { dockFocus[0].requestFocus() }
+                                        }
+                                        true
                                     }
-                                    true
-                                } else false
+                                    Key.DirectionLeft, Key.DirectionRight -> {
+                                        val targetIndex = index + if (event.key == Key.DirectionLeft) -1 else 1
+                                        scope.launch {
+                                            if (targetIndex < 0) runCatching { dockFocus[0].requestFocus() }
+                                            else if (targetIndex <= watching.lastIndex) {
+                                                watchState.scrollToItem(targetIndex)
+                                                withFrameNanos { }
+                                                runCatching { watchFocus.getOrNull(targetIndex)?.requestFocus() }
+                                            }
+                                        }
+                                        true
+                                    }
+                                    else -> false
+                                }
                             }
                     ) {
                         val intentUri = watchMedia[item.id]?.intentUri
-                        val opened = if (intentUri != null) {
-                            runCatching {
-                                context.startActivity(Intent.parseUri(intentUri, Intent.URI_INTENT_SCHEME))
-                            }.isSuccess
-                        } else {
-                            openWatchItem(context, item)
+                        if (intentUri == null || !launchWatchNext(context, intentUri)) {
+                            notify("El contenido ya no está disponible en su aplicación.")
+                            refresh++
                         }
-                        if (!opened) {
-                            message = "Esta tarjeta no tiene un intent válido (o es una demostración). Conecta un proveedor autorizado de Watch Next para abrir contenido real."
-                            dialog = "message"
-                        }
+                    }
+                }
+            }
+            if (watching.isEmpty()) {
+                SettingsGlassPanel(
+                    Modifier.offset(x0 + d(146), y0 + df(cardLayout.watchTop + 8f))
+                        .size(d(1078), df(watchCardH)),
+                    radius = df(visualSettings.cornerDp)
+                ) {
+                    Column(Modifier.align(Alignment.Center).padding(d(24)),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(d(8))) {
+                        Text(if (loading) "Cargando Continuar viendo…" else "No hay contenido disponible para continuar.",
+                            color = textOnGlass, fontSize = (18 * scale).sp)
+                        Text("Abre una aplicación en la fila Apps. Aquí aparecerán los programas que el sistema comparta.",
+                            color = textOnGlassSecondary, fontSize = (13 * scale).sp)
                     }
                 }
             }
@@ -410,9 +482,9 @@ fun LauncherScreen() {
                 else -> "Apps"
             }
             Text(title, Modifier.offset(x0 + d(138), y0 + df(cardLayout.appsTop - 40f)).width(d(900)),
-                fontSize = (22 * scale).sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                fontSize = (22 * scale).sp, fontWeight = FontWeight.SemiBold, color = textOnGlass, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("${displayed.size} instaladas", Modifier.offset(x0 + d(1090), y0 + df(cardLayout.appsTop - 34f)),
-                fontSize = (12 * scale).sp, color = Muted)
+                fontSize = (12 * scale).sp, color = textOnGlassSecondary)
             LazyRow(
                 Modifier.offset(x0 + d(138), y0 + df(cardLayout.appsTop)).size(d(1094), df(visualSettings.appHeightDp + 34f)),
                 state = appsState,
@@ -422,13 +494,26 @@ fun LauncherScreen() {
                 itemsIndexed(displayed, key = { _, app -> app.packageName }) { index, app ->
                     AppCard(
                         app, app.packageName in favorites, scale,
-                        Modifier.size(d(130), df(visualSettings.appHeightDp))
+                        Modifier.size(df(visualSettings.appHeightDp * 16f / 9f), df(visualSettings.appHeightDp + 22f))
                             .focusRequester(appFocus.getValue(app.packageName))
                             .focusProperties {
                                 if (index == 0) left = dockFocus[0]
                                 if (index == displayed.lastIndex) right = FocusRequester.Cancel
                                 up = watchFocus.getOrNull(min(index, watchFocus.lastIndex)) ?: dockFocus[0]
                                 down = FocusRequester.Cancel
+                            }
+                            .onPreviewKeyEvent { event ->
+                                if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
+                                    scope.launch {
+                                        val targetIndex = min(index, watching.lastIndex)
+                                        if (targetIndex >= 0) {
+                                            watchState.scrollToItem(targetIndex)
+                                            withFrameNanos { }
+                                            runCatching { watchFocus.getOrNull(targetIndex)?.requestFocus() }
+                                        } else runCatching { dockFocus[0].requestFocus() }
+                                    }
+                                    true
+                                } else false
                             },
                         onFocused = { lastApp = app.packageName },
                         onOpen = {
@@ -442,11 +527,11 @@ fun LauncherScreen() {
             if (displayed.isEmpty()) Text(
                 if (loading) "Cargando aplicaciones…" else "No hay apps en esta vista. Usa el menú para cambiar el filtro.",
                 Modifier.offset(x0 + d(152), y0 + df(cardLayout.appsTop + 48f)),
-                fontSize = (17 * scale).sp, color = Muted)
+                fontSize = (17 * scale).sp, color = textOnGlassSecondary)
             if (cardLayout.appsTop + visualSettings.appHeightDp + 34f < 668f)
                 Text("OK  Abrir    ·    Arriba  Continuar viendo    ·    Izquierda  Menú    ·    Mantén OK / Menú  Opciones",
                     Modifier.offset(x0 + d(138), y0 + d(680)).width(d(1094)),
-                    fontSize = (13 * scale).sp, color = Muted.copy(alpha = .85f), maxLines = 1)
+                    fontSize = (13 * scale).sp, color = textOnGlassSecondary.copy(alpha = .85f), maxLines = 1)
         }
     }
     if (dialog == "search") {
@@ -464,8 +549,6 @@ fun LauncherScreen() {
             confirmButton = { TvDialogButton("Juegos", initial = true) { section = Section.GAMES; search = ""; dismissDialog() } },
             dismissButton = { TvDialogButton("Todas las apps") { section = Section.HOME; search = ""; dismissDialog() } })
     }
-    if (dialog == "message") AlertDialog(onDismissRequest = { dismissDialog() }, title = { Text("Continuar viendo") },
-        text = { Text(message ?: "") }, confirmButton = { TvDialogButton("Entendido", initial = true) { dismissDialog() } })
     actionApp?.let { app ->
         val pinned = app.packageName in favorites
         AlertDialog(onDismissRequest = { dismissDialog() }, title = { Text(app.label) }, text = {
@@ -513,13 +596,13 @@ private fun AppCard(
     val sceneScale = LocalGlassScene.current.scale
     val focusScale by animateFloatAsState(if (focused) 1.035f else 1f,
         animationSpec = tween(if (s.animations) 140 else 0), label = "appFocus")
-    // Forma "rectangular": menos redondeo que los paneles de cristal.
-    val cardShape = RoundedCornerShape((s.cornerDp.coerceAtMost(14f) * sceneScale).dp)
+    // La forma y el radio se aplican a toda la portada.
+    val cardShape = launcherAppCardShape(s, sceneScale)
     val labelHeight = (22 * sceneScale).dp
     val borderWidthDp = ((if (focused) max(2f, s.borderDp) else s.borderDp) * sceneScale).dp
-    val borderColor = if (focused) s.accent.color else Color.White.copy(alpha = .18f)
-    val bgColor = if (focused) Color(0xFF263749) else Color(0xFF17212B)
-
+    val labelColor = if (s.theme == LauncherTheme.DARK) Color.White else Color(0xFF1B2430)
+    val borderColor = if (focused) s.accent.color else labelColor.copy(alpha = .18f)
+    
     Column(
         modifier
             .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocused() }
@@ -534,23 +617,22 @@ private fun AppCard(
             ),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Tarjeta limpia (icono solamente, sin recuadro interior).
+        // Portada de borde a borde; el icono solo se usa si no existe banner de TV.
         Box(
             Modifier.weight(1f).fillMaxWidth()
                 .graphicsLayer { scaleX = focusScale; scaleY = focusScale }
                 .clip(cardShape)
-                .background(bgColor)
                 .then(
                     if (borderWidthDp > 0.dp) Modifier.border(borderWidthDp, borderColor, cardShape)
                     else Modifier
                 ),
             contentAlignment = Alignment.Center
         ) {
-            AsyncImage(
-                model = s.customIcons[app.packageName] ?: app.icon,
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.size((60 * sceneScale).dp)
+            LauncherAppCover(
+                packageName = app.packageName,
+                fallbackIcon = app.icon,
+                customIcon = s.customIcons[app.packageName],
+                modifier = Modifier.fillMaxSize()
             )
             if (pinned) Icon(
                 Icons.Rounded.Star, null, tint = s.accent.color,
@@ -568,7 +650,7 @@ private fun AppCard(
             if (focused) {
                 Text(
                     app.label,
-                    color = Color.White,
+                    color = labelColor,
                     fontSize = (12 * sceneScale).sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -589,7 +671,7 @@ private fun AppCard(
  */
 @Composable
 private fun WatchCard(
-    item: WatchItem,
+    item: LauncherWatchItem,
     media: WatchMedia?,
     layout: WatchLayout,
     scale: Float,
@@ -597,7 +679,10 @@ private fun WatchCard(
     onOpen: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val accent = Color(item.accent)
+    val s = LocalLauncherVisualSettings.current
+    val primary = if (s.theme == LauncherTheme.DARK) Color.White else Color(0xFF1B2430)
+    val secondary = if (s.theme == LauncherTheme.DARK) Muted else Color(0xFF536070)
+    val accent = s.accent.color
     val context = LocalContext.current
     val isHorizontal = layout == WatchLayout.HORIZONTAL
     val imageUrl = if (isHorizontal) (media?.thumbnailUrl ?: media?.posterUrl)
@@ -647,9 +732,9 @@ private fun WatchCard(
                 }
                 Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
                     Column(verticalArrangement = Arrangement.spacedBy((5 * scale).dp)) {
-                        Text(item.title, color = Color.White, fontWeight = FontWeight.SemiBold,
+                        Text(item.title, color = primary, fontWeight = FontWeight.SemiBold,
                             fontSize = (18 * scale).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(item.subtitle, color = Muted, fontSize = (12 * scale).sp,
+                        Text(item.subtitle, color = secondary, fontSize = (12 * scale).sp,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(item.platform, color = accent, fontSize = (11 * scale).sp,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -686,7 +771,7 @@ private fun WatchCard(
                             modifier = Modifier.size((48 * scale).dp))
                     }
                 }
-                Text(item.title, color = Color.White, fontWeight = FontWeight.SemiBold,
+                Text(item.title, color = primary, fontWeight = FontWeight.SemiBold,
                     fontSize = (14 * scale).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(item.platform, color = accent, fontSize = (10 * scale).sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
