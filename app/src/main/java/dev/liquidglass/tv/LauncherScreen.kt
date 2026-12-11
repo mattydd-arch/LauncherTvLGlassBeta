@@ -32,6 +32,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -172,7 +173,16 @@ fun LauncherScreen() {
         val x0=(maxWidth-d(1280))/2
         val y0=(maxHeight-d(720))/2
         val scene=GlassScene(wallpaper,with(density){ maxWidth.roundToPx() },with(density){ maxHeight.roundToPx() },scale, origin=sceneOrigin)
-        CompositionLocalProvider(LocalGlassScene provides scene, LocalLauncherVisualSettings provides visualSettings) {
+        // Fuente elegida por el usuario: aplicada de forma global al launcher y su preview.
+        val uiFontFamily: FontFamily = remember(visualSettings.font, visualSettings.importedFontPath) {
+            visualSettings.font.toFontFamily(visualSettings.importedFontPath)
+        }
+        CompositionLocalProvider(
+            LocalGlassScene provides scene,
+            LocalLauncherVisualSettings provides visualSettings,
+            androidx.compose.material3.LocalTextStyle provides
+                androidx.compose.material3.LocalTextStyle.current.copy(fontFamily = uiFontFamily)
+        ) {
             LauncherWallpaper(visualSettings, Modifier.fillMaxSize())
             SettingsGlassPanel(Modifier.offset(x0+d(30),y0+d(162)).size(d(76),d(396)),radius=df(visualSettings.cornerDp)) {
                 Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.SpaceEvenly,horizontalAlignment=Alignment.CenterHorizontally) {
@@ -211,6 +221,14 @@ fun LauncherScreen() {
                     Text(subtitle,fontSize=(15*scale).sp,color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis)
                 }
             }
+            // Reloj y fecha arriba a la derecha.
+            LauncherClock(
+                scale = scale,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = d(34), top = d(42))
+                    .width(d(240))
+            )
             Text("Continuar viendo",Modifier.offset(x0+d(138),y0+df(cardLayout.watchTop-40f)),fontSize=(22*scale).sp,fontWeight=FontWeight.SemiBold,color=Color.White)
             Text("DEMOSTRACIÓN",Modifier.offset(x0+d(1025),y0+df(cardLayout.watchTop-34f)),fontSize=(11*scale).sp,color=Muted)
             LazyRow(Modifier.offset(x0+d(138),y0+df(cardLayout.watchTop)).size(d(1094),df(visualSettings.watchHeightDp+16f)),
