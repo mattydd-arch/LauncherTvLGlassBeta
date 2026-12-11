@@ -584,6 +584,8 @@ fun LauncherScreen() {
  * Forma compartida por las tarjetas de app: respeta el radio configurado
  * en Ajustes (cornerDp) y se escala con la escena para que se vea igual
  * en cualquier resolución de TV.
+ *
+ * ÚNICA definición en el archivo. No duplicar.
  */
 private fun launcherAppCardShape(
     settings: LauncherVisualSettings,
@@ -698,7 +700,7 @@ private fun AppCard(
     val borderWidthDp = ((if (focused) max(2f, s.borderDp) else s.borderDp) * sceneScale).dp
     val labelColor = if (s.theme == LauncherTheme.DARK) Color.White else Color(0xFF1B2430)
     val borderColor = if (focused) s.accent.color else labelColor.copy(alpha = .18f)
-    
+
     Column(
         modifier
             .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocused() }
