@@ -14,8 +14,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
@@ -31,12 +31,23 @@ import kotlin.math.roundToInt
 
 val Ice = Color(0xFFB1F3E8)
 val Muted = Color(0xFFD4DCE5)
+
 data class GlassScene(
     val wallpaper: String?, val widthPx: Int, val heightPx: Int, val scale: Float,
     val origin: IntOffset = IntOffset.Zero,
     val background: (@Composable (Modifier) -> Unit)? = null
 )
 val LocalGlassScene = staticCompositionLocalOf { GlassScene(null, 1280, 720, 1f) }
+
+/** Color principal para texto sobre cristal según el tema. */
+@Composable
+fun onGlassPrimary(dark: Boolean): Color =
+    if (dark) Color.White else Color(0xFF1B2430)
+
+/** Color secundario para texto sobre cristal según el tema. */
+@Composable
+fun onGlassSecondary(dark: Boolean): Color =
+    if (dark) Muted else Color(0xFF536070)
 
 @Composable
 fun Wallpaper(uri: String?, modifier: Modifier = Modifier) {
@@ -63,7 +74,6 @@ fun Wallpaper(uri: String?, modifier: Modifier = Modifier) {
     }
 }
 
-/** Capa independiente: transparente arriba, negra abajo; no desenfoca el wallpaper. */
 @Composable
 fun BottomWallpaperFade(intensity: Float, modifier: Modifier = Modifier) {
     val alpha = intensity.coerceIn(0f, 1f)
@@ -76,7 +86,6 @@ fun BottomWallpaperFade(intensity: Float, modifier: Modifier = Modifier) {
     )))
 }
 
-/** Fuente única para el fondo real, la vista previa y el fondo muestreado del cristal. */
 @Composable
 fun LauncherWallpaper(
     settings: LauncherVisualSettings,
@@ -90,10 +99,6 @@ fun LauncherWallpaper(
     }
 }
 
-/**
- * Reloj y fecha vivos — arriba a la derecha de la pantalla principal y de la vista previa.
- * Se actualiza automáticamente desde el reloj del sistema (HH:mm / h:mm a cada ~15 s).
- */
 @Composable
 fun LauncherClock(
     scale: Float,
@@ -134,7 +139,15 @@ fun LauncherClock(
     }
 }
 
-/** Desenfoque de fondo exclusivamente: no se aplica ningún efecto a los hijos. */
+/**
+ * Cristal temático:
+ *  - Tema DARK  -> superficie azul/negra translúcida con brillo blanco (aspecto original).
+ *  - Tema LIGHT -> superficie blanca/clara translúcida con degradado vertical suave y
+ *                  sombra sutil en la parte inferior para dar profundidad.
+ *  - API 31+    -> RenderEffect BlurEffect real.
+ *  - API 30-    -> se simula el desenfoque con capas de degradados (highlight + glow + shadow)
+ *                  y aviso de compatibilidad (respeta transparencia/oscurecimiento y acento).
+ */
 @Composable
 fun GlassPanel(modifier: Modifier = Modifier, radius: Dp = 28.dp, focused: Boolean = false,
                content: @Composable BoxScope.() -> Unit) {
@@ -143,16 +156,17 @@ fun GlassPanel(modifier: Modifier = Modifier, radius: Dp = 28.dp, focused: Boole
     val density = LocalDensity.current
     var origin by remember { mutableStateOf(IntOffset.Zero) }
     val shape = RoundedCornerShape(radius)
+    val isDark = settings.theme == LauncherTheme.DARK
+    val supportsBlur = Build.VERSION.SDK_INT >= 31 && settings.blurDp > 0f
+
     Box(modifier
         .onGloballyPositioned {
             val p = it.positionInRoot()
-            // Las posiciones de layout no cambian al animar la escala de foco.
             origin = IntOffset(p.x.roundToInt(), p.y.roundToInt())
         }
         .clip(shape)) {
         Layout(content = {
             val backgroundModifier = Modifier.fillMaxSize().graphicsLayer {
-                // RenderEffect de Compose no está disponible en Android TV anterior a API 31.
                 if (Build.VERSION.SDK_INT >= 31 && settings.blurDp > 0f) {
                     val blur = with(density) { (settings.blurDp * scene.scale).dp.toPx() }
                     renderEffect = BlurEffect(blur, blur, TileMode.Clamp)
@@ -168,18 +182,56 @@ fun GlassPanel(modifier: Modifier = Modifier, radius: Dp = 28.dp, focused: Boole
                 wallpaper.place(scene.origin.x - origin.x, scene.origin.y - origin.y)
             }
         }
-        // Transparencia modifica únicamente las capas ópticas, no el texto ni los íconos.
+
         val opacity = 1f - settings.transparency.coerceIn(0f, 1f)
-        Box(Modifier.matchParentSize().background(Color(0xFF09121E).copy(alpha = opacity)))
-        Box(Modifier.matchParentSize().background(Brush.linearGradient(listOf(
-            Color.White.copy(alpha = opacity * if (focused) .22f else .14f),
-            Color.White.copy(alpha = opacity * .025f)))))
+        if (isDark) {
+            // --- Cristal oscuro (comportamiento original) ---
+            Box(Modifier.matchParentSize().background(Color(0xFF09121E).copy(alpha = opacity)))
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
+                Color.White.copy(alpha = (opacity * if (focused) .24f else .14f).coerceIn(0f, 1f)),
+                Color.White.copy(alpha = (opacity * .02f).coerceIn(0f, 1f))
+            ))))
+            if (!supportsBlur) {
+                // Simulación de profundidad para API < 31: brillo superior + sombra inferior.
+                Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
+                    Color.White.copy(alpha = (opacity * .06f).coerceIn(0f, 1f)),
+                    Color.Transparent,
+                    Color.Black.copy(alpha = (opacity * .12f).coerceIn(0f, 1f))
+                ))))
+            }
+        } else {
+            // --- Cristal claro / blanco translúcido con profundidad ---
+            Box(Modifier.matchParentSize().background(
+                Color(0xFFEAF2FA).copy(alpha = (opacity * .78f).coerceIn(0f, 1f))))
+            // Highlight superior (reflejo de luz)
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
+                Color.White.copy(alpha = (opacity * if (focused) .55f else .42f).coerceIn(0f, 1f)),
+                Color.White.copy(alpha = (opacity * .18f).coerceIn(0f, 1f)),
+                Color.Transparent
+            ))))
+            // Sombra inferior sutil para dar "grosor" al cristal
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
+                Color.Transparent,
+                Color(0xFF7E93A8).copy(alpha = (opacity * .06f).coerceIn(0f, 1f)),
+                Color(0xFF5D7288).copy(alpha = (opacity * .16f).coerceIn(0f, 1f))
+            ))))
+            if (!supportsBlur) {
+                // Bloom difuso adicional para simular el "frosted" sin RenderEffect.
+                Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
+                    Color.White.copy(alpha = (opacity * .10f).coerceIn(0f, 1f)),
+                    Color.Transparent,
+                    Color(0xFF889DB2).copy(alpha = (opacity * .06f).coerceIn(0f, 1f))
+                ))))
+            }
+        }
         content()
-        // El foco sigue siendo inequívoco aunque el usuario desactive el borde normal.
+        // Borde: acento al enfocar; fino en reposo con el color de acento tenue.
+        val borderColorInactive = if (isDark) Color.White.copy(alpha = .38f)
+        else Color.White.copy(alpha = .72f)
         val border = (if (focused) maxOf(2f, settings.borderDp) else settings.borderDp) * scene.scale
         if (border > 0f) Box(Modifier.matchParentSize().border(border.dp,
             Brush.linearGradient(listOf(
-                if (focused) settings.accent.color else Color.White.copy(alpha = .38f),
+                if (focused) settings.accent.color else borderColorInactive,
                 if (focused) settings.accent.color.copy(alpha = .80f) else settings.accent.color.copy(alpha = .18f))), shape))
     }
 }
