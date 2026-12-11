@@ -90,12 +90,54 @@ enum class LauncherBackground(val title: String) {
 }
 
 enum class LauncherIconShape(val title: String) {
-    ROUNDED("Cuadrado redondeado"), CIRCLE("Círculo"), SQUARE("Cuadrado");
+    ROUNDED("Rectangular redondeada"), CIRCLE("Ovalada"), SQUARE("Rectangular sin redondeo");
     fun shape(): Shape = when (this) {
         ROUNDED -> RoundedCornerShape(24)
-        CIRCLE -> CircleShape
+        CIRCLE -> RoundedCornerShape(50)
         SQUARE -> RoundedCornerShape(0.dp)
     }
+}
+
+/** Misma forma en el launcher y la vista previa; nunca recorta un icono interno. */
+internal fun launcherAppCardShape(s: LauncherVisualSettings, scale: Float): Shape = when (s.iconShape) {
+    LauncherIconShape.ROUNDED -> RoundedCornerShape((s.cornerDp * scale).dp)
+    LauncherIconShape.CIRCLE -> RoundedCornerShape(50)
+    LauncherIconShape.SQUARE -> RoundedCornerShape(0.dp)
+}
+
+/** Busca primero el banner de la actividad Leanback y después el de la aplicación. */
+private fun loadLauncherTvBanner(context: Context, packageName: String): Any? {
+    val pm = context.packageManager
+    val leanback = runCatching { pm.getLeanbackLaunchIntentForPackage(packageName) }.getOrNull()
+    val activityBanner = leanback?.let { intent ->
+        runCatching {
+            pm.resolveActivity(intent, 0)?.activityInfo?.loadBanner(pm)
+        }.getOrNull()
+    }
+    return activityBanner ?: runCatching { pm.getApplicationBanner(packageName) }.getOrNull()
+}
+
+/** Un único artwork completo, sin fondo ni recuadro alrededor del icono. */
+@Composable
+internal fun LauncherAppCover(
+    packageName: String,
+    fallbackIcon: Any?,
+    customIcon: String?,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val banner by produceState<Any?>(initialValue = null, key1 = context, key2 = packageName) {
+        value = withContext(Dispatchers.IO) { loadLauncherTvBanner(context, packageName) }
+    }
+    val artwork = banner ?: customIcon ?: fallbackIcon
+    var failed by remember(artwork) { mutableStateOf(false) }
+    AsyncImage(
+        model = if (failed) fallbackIcon else artwork,
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = modifier,
+        onError = { failed = true }
+    )
 }
 
 enum class LauncherFont(val title: String) {
@@ -647,7 +689,7 @@ fun LauncherSettingsScreen(
                                     settings.includeMobile
                                 ) { update(settings.copy(includeMobile = it)) }
                                 CycleSetting(
-                                    Icons.Rounded.Category, "Forma de los íconos", settings.iconShape.title,
+                                    Icons.Rounded.Category, "Forma de las tarjetas", settings.iconShape.title,
                                     LauncherIconShape.entries.toList(), settings.iconShape
                                 ) { update(settings.copy(iconShape = it)) }
                                 SettingsControl(
@@ -665,7 +707,7 @@ fun LauncherSettingsScreen(
                                 )
                                 SettingsAction(
                                     Icons.Rounded.Edit, "Asignar ícono personalizado",
-                                    selectedApp?.packageName ?: "Selecciona una aplicación",
+                                    "Se usa solo si no hay banner de TV. " + (selectedApp?.label ?: "Selecciona una aplicación"),
                                     enabled = selectedApp != null
                                 ) {
                                     pendingIconPackage = selectedApp?.packageName
@@ -675,7 +717,7 @@ fun LauncherSettingsScreen(
                                 }
                                 SettingsAction(
                                     Icons.Rounded.Restore, "Restablecer ícono original",
-                                    "Solo cambia la aplicación seleccionada",
+                                    "Solo cambia el respaldo de la aplicación seleccionada; conserva su banner de TV",
                                     enabled = selectedApp?.packageName in settings.customIcons.keys
                                 ) {
                                     selectedApp?.let { save(settings.copy(customIcons = settings.customIcons - it.packageName)) }
@@ -684,7 +726,7 @@ fun LauncherSettingsScreen(
 
                             SettingsGroup("6. Continuar viendo") {
                                 Text(
-                                    "La fila siempre es horizontal. La opción Horizontal usa la miniatura 16:9; la Vertical usa el poster 2:3. Los datos reales provienen de TvContract.WatchNextPrograms; si el proveedor no expone nada, se usa la lista de demostración.",
+                                    "La fila siempre es horizontal. La opción Horizontal usa la miniatura 16:9; la Vertical usa el poster 2:3. Los datos reales provienen de TvContractCompat.WatchNextPrograms. Si el sistema no comparte programas con este launcher, se muestra un estado vacío. Los ejemplos de esta vista previa no son contenido reproducible.",
                                     Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = scheme.onSurfaceVariant
@@ -1132,8 +1174,8 @@ private fun LauncherLivePreview(
                         .padding(end = d(34f), top = d(42f))
                         .width(d(240f))
                 )
-                Text("Continuar viendo", Modifier.offset(d(138f), d(geometry.watchTop - 40f)),
-                    color = Color.White, fontSize = (22f * scale).sp)
+                Text("Continuar viendo · vista previa", Modifier.offset(d(138f), d(geometry.watchTop - 40f)),
+                    color = textOnGlass, fontSize = (22f * scale).sp)
                 // Fila de Continuar viendo
                 val watchCardW = if (watchLayout == WatchLayout.HORIZONTAL) 346f else 180f
                 val watchCardH = if (watchLayout == WatchLayout.HORIZONTAL) s.watchHeightDp else 280f
@@ -1156,8 +1198,8 @@ private fun LauncherLivePreview(
                                     Column(Modifier.weight(1f).fillMaxHeight(),
                                         verticalArrangement = Arrangement.SpaceBetween) {
                                         Column {
-                                            Text("Tu serie", color = Color.White, fontSize = (18f * scale).sp, maxLines = 1)
-                                            Text("Episodio de ejemplo", color = Muted, fontSize = (12f * scale).sp, maxLines = 1)
+                                            Text("Tu serie", color = textOnGlass, fontSize = (18f * scale).sp, maxLines = 1)
+                                            Text("Episodio de ejemplo", color = textOnGlassSecondary, fontSize = (12f * scale).sp, maxLines = 1)
                                         }
                                         LinearProgressIndicator(progress = { .55f }, color = s.accent.color,
                                             modifier = Modifier.fillMaxWidth().height(d(4f)))
@@ -1173,8 +1215,8 @@ private fun LauncherLivePreview(
                                         Icon(Icons.Rounded.PlayCircle, null, tint = Color.White,
                                             modifier = Modifier.size(d(48f)))
                                     }
-                                    Text("Tu serie", color = Color.White, fontSize = (14f * scale).sp, maxLines = 1)
-                                    Text("Capítulo 1", color = Muted, fontSize = (10f * scale).sp, maxLines = 1)
+                                    Text("Tu serie", color = textOnGlass, fontSize = (14f * scale).sp, maxLines = 1)
+                                    Text("Capítulo 1", color = textOnGlassSecondary, fontSize = (10f * scale).sp, maxLines = 1)
                                     LinearProgressIndicator(progress = { .55f }, color = s.accent.color,
                                         modifier = Modifier.fillMaxWidth().height(d(3f)))
                                 }
@@ -1184,9 +1226,9 @@ private fun LauncherLivePreview(
                 }
                 // Fila de Apps (rectangulares, nombre solo al enfocar)
                 Text("Apps", Modifier.offset(d(138f), d(geometry.appsTop - 40f)),
-                    color = Color.White, fontSize = (22f * scale).sp)
+                    color = textOnGlass, fontSize = (22f * scale).sp)
                 val samples = (listOfNotNull(selected) + apps).distinctBy { it.packageName }.take(5)
-                val cardShape = RoundedCornerShape((s.cornerDp.coerceAtMost(14f) * scale).dp)
+                val cardShape = launcherAppCardShape(s, scale)
                 val labelHeight = (22 * scale).dp
                 Row(
                     Modifier.offset(d(146f), d(geometry.appsTop + 8f)),
@@ -1195,11 +1237,10 @@ private fun LauncherLivePreview(
                     repeat(if (samples.isEmpty()) 3 else samples.size) { index ->
                         val app = samples.getOrNull(index)
                         val isFocused = index == 0
-                        Column(Modifier.size(d(130f), d(s.appHeightDp)),
+                        Column(Modifier.size(d(s.appHeightDp * 16f / 9f), d(s.appHeightDp + 22f)),
                             horizontalAlignment = Alignment.CenterHorizontally) {
                             Box(
                                 Modifier.weight(1f).fillMaxWidth().clip(cardShape)
-                                    .background(if (isFocused) Color(0xFF263749) else Color(0xFF17212B))
                                     .then(
                                         if (isFocused || s.borderDp > 0f) Modifier.border(
                                             (if (isFocused) max(2f, s.borderDp) else s.borderDp).times(scale).dp,
@@ -1211,17 +1252,17 @@ private fun LauncherLivePreview(
                             ) {
                                 if (app == null) Icon(Icons.Rounded.Apps, null, tint = s.accent.color,
                                     modifier = Modifier.size(d(60f)))
-                                else AsyncImage(
-                                    model = s.customIcons[app.packageName] ?: app.icon,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(d(60f)),
-                                    contentScale = ContentScale.Fit
+                                else LauncherAppCover(
+                                    packageName = app.packageName,
+                                    fallbackIcon = app.icon,
+                                    customIcon = s.customIcons[app.packageName],
+                                    modifier = Modifier.fillMaxSize()
                                 )
                             }
                             Box(Modifier.fillMaxWidth().height(labelHeight), contentAlignment = Alignment.Center) {
                                 if (isFocused) Text(
                                     app?.label ?: "Aplicación",
-                                    color = Color.White,
+                                    color = textOnGlass,
                                     fontSize = (12f * scale).sp,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(horizontal = d(4f))
