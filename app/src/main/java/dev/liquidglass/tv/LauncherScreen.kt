@@ -587,11 +587,6 @@ fun LauncherScreen() {
  *
  * ÚNICA definición en el archivo. No duplicar.
  */
-private fun launcherAppCardShape(
-    settings: LauncherVisualSettings,
-    scale: Float
-): Shape = RoundedCornerShape((settings.cornerDp * scale).dp)
-
 /**
  * Portada de la tarjeta de app:
  *  - Si hay icono personalizado lo usa (bitmap, painter o ruta/URL).
