@@ -99,8 +99,8 @@ enum class LauncherIconShape(val title: String) {
 }
 
 /** Misma forma en el launcher y la vista previa; nunca recorta un icono interno. */
-internal fun launcherAppCardShape(s: LauncherVisualSettings, scale: Float): Shape = when (s.iconShape) {
-    LauncherIconShape.ROUNDED -> RoundedCornerShape((s.cornerDp * scale).dp)
+internal fun launcherAppCardShape(settings: LauncherVisualSettings, scale: Float): Shape = when (settings.iconShape) {
+    LauncherIconShape.ROUNDED -> RoundedCornerShape((settings.cornerDp * scale).dp)
     LauncherIconShape.CIRCLE -> RoundedCornerShape(50)
     LauncherIconShape.SQUARE -> RoundedCornerShape(0.dp)
 }
