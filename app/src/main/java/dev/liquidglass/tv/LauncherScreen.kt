@@ -49,6 +49,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.core.content.ContextCompat
@@ -331,7 +332,7 @@ fun LauncherScreen() {
                 androidx.compose.material3.LocalTextStyle.current.copy(fontFamily = uiFontFamily)
         ) {
             LauncherWallpaper(visualSettings, Modifier.fillMaxSize())
-            // ---- Barra lateral (Movida un poco a la derecha y más estilizada) ----
+            // ---- Barra lateral ----
             SettingsGlassPanel(Modifier.offset(x0 + d(50), y0 + d(160)).size(d(80), d(400)), radius = df(30f)) {
                 Column(Modifier.fillMaxSize().padding(vertical = d(20)), verticalArrangement = Arrangement.SpaceEvenly, horizontalAlignment = Alignment.CenterHorizontally) {
                     val icons = listOf(Icons.Rounded.Home, Icons.Rounded.Search, Icons.Rounded.Star, Icons.Rounded.SportsEsports, Icons.Rounded.Settings)
@@ -461,7 +462,14 @@ fun LauncherScreen() {
             if (watching.isEmpty()) {
                 SettingsGlassPanel(
                     Modifier.offset(x0 + d(170), y0 + df(cardLayout.watchTop + 8f))
-                        .size(d(1078), df(watchCardH)),
+                        .size(d(1078), df(watchCardH))
+                        .focusable() // <-- Ahora es seleccionable
+                        .clickable {
+                            // <-- Abre los ajustes para que el usuario revise permisos
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+                            }.onFailure { notify("No se pudo abrir la configuración.") }
+                        },
                     radius = df(visualSettings.cornerDp)
                 ) {
                     Column(Modifier.align(Alignment.Center).padding(d(24)),
@@ -469,8 +477,8 @@ fun LauncherScreen() {
                         verticalArrangement = Arrangement.spacedBy(d(8))) {
                         Text(if (loading) "Cargando Continuar viendo…" else "No hay contenido disponible para continuar.",
                             color = textOnGlass, fontSize = (18 * scale).sp)
-                        Text("Abre una aplicación en la fila Apps. Aquí aparecerán los programas que el sistema comparta.",
-                            color = textOnGlassSecondary, fontSize = (13 * scale).sp)
+                        Text("Presiona OK aquí para abrir los ajustes de la app y verificar los permisos de TV.",
+                            color = textOnGlassSecondary, fontSize = (13 * scale).sp, textAlign = TextAlign.Center)
                     }
                 }
             }
