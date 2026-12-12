@@ -32,7 +32,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale // <--- ¡ESTA ERA LA QUE FALTABA!
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -75,9 +75,6 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Enums y modelos compartidos.
-// ─────────────────────────────────────────────────────────────────────────────
 enum class LauncherAccent(val title: String, val color: Color) {
     GREEN("Verde", Color(0xFFA5D6A7)),
     AMBER("Ámbar cálido", Color(0xFFFFCC80)),
@@ -220,13 +217,10 @@ data class LauncherVisualSettings(
 internal data class LauncherCardLayout(val watchTop: Float, val appsTop: Float)
 
 internal fun launcherCardLayout(s: LauncherVisualSettings): LauncherCardLayout {
+    // Ahora son totalmente independientes. 
+    // Base 240 para Watch, Base 480 para Apps, más su propio offset.
     val watchTop = 240f + s.watchOffsetYDp 
-    val effectiveWatchHeight = if (s.watchLayout == WatchLayout.VERTICAL) 280f else s.watchHeightDp
-    val automaticAppsTop = watchTop + effectiveWatchHeight + 20f + s.rowsGapDp + 40f
-    val appsTop = min(
-        max(automaticAppsTop + s.appOffsetYDp, watchTop + effectiveWatchHeight + 72f),
-        750f - s.appHeightDp - 34f 
-    )
+    val appsTop = 480f + s.appOffsetYDp
     return LauncherCardLayout(watchTop, appsTop)
 }
 
@@ -274,10 +268,12 @@ class LauncherSettingsStore(
             font = enum("font", LauncherFont.DEFAULT),
             importedFontPath = preferences.getString("imported_font_path", null),
             appHeightDp = preferences.getFloat("app_height", 65f).coerceIn(50f, 120f),
-            appOffsetYDp = preferences.getFloat("app_offset_y", 0f).coerceIn(-50f, 150f),
+            // Rango ampliado a -300 ... 300
+            appOffsetYDp = preferences.getFloat("app_offset_y", 0f).coerceIn(-300f, 300f),
             appSpacingDp = preferences.getFloat("app_spacing", 12f).coerceIn(8f, 40f),
             watchHeightDp = preferences.getFloat("watch_height", 85f).coerceIn(70f, 150f),
-            watchOffsetYDp = preferences.getFloat("watch_offset_y", 0f).coerceIn(-50f, 150f),
+            // Rango ampliado a -300 ... 300
+            watchOffsetYDp = preferences.getFloat("watch_offset_y", 0f).coerceIn(-300f, 300f),
             watchSpacingDp = preferences.getFloat("watch_spacing", 12f).coerceIn(8f, 40f),
             watchLayout = enum("watch_layout", WatchLayout.HORIZONTAL),
             rowsGapDp = preferences.getFloat("rows_gap", 24f).coerceIn(16f, 48f)
@@ -302,10 +298,10 @@ class LauncherSettingsStore(
             .putString("font", s.font.name)
             .putString("imported_font_path", s.importedFontPath)
             .putFloat("app_height", s.appHeightDp.coerceIn(50f, 120f))
-            .putFloat("app_offset_y", s.appOffsetYDp.coerceIn(-50f, 150f))
+            .putFloat("app_offset_y", s.appOffsetYDp.coerceIn(-300f, 300f))
             .putFloat("app_spacing", s.appSpacingDp.coerceIn(8f, 40f))
             .putFloat("watch_height", s.watchHeightDp.coerceIn(70f, 150f))
-            .putFloat("watch_offset_y", s.watchOffsetYDp.coerceIn(-50f, 150f))
+            .putFloat("watch_offset_y", s.watchOffsetYDp.coerceIn(-300f, 300f))
             .putFloat("watch_spacing", s.watchSpacingDp.coerceIn(8f, 40f))
             .putString("watch_layout", s.watchLayout.name)
             .putFloat("rows_gap", s.rowsGapDp.coerceIn(16f, 48f))
@@ -610,7 +606,7 @@ fun LauncherSettingsScreen(
                                 SettingsCategory.APPS -> {
                                     SettingsGroup("Aplicaciones e Íconos") {
                                         BarStepSetting(Icons.Rounded.Apps, "Tamaño de tarjetas de apps", "${settings.appHeightDp.roundToInt()} dp", settings.appHeightDp, 50f, 120f, 2f) { update(settings.copy(appHeightDp = it)) }
-                                        BarStepSetting(Icons.Rounded.SwapVert, "Mover Apps (Arriba/Abajo)", "${settings.appOffsetYDp.roundToInt()} dp", settings.appOffsetYDp, -50f, 150f, 5f) { update(settings.copy(appOffsetYDp = it)) }
+                                        BarStepSetting(Icons.Rounded.SwapVert, "Mover Apps (Arriba/Abajo)", "${settings.appOffsetYDp.roundToInt()} dp", settings.appOffsetYDp, -300f, 300f, 5f) { update(settings.copy(appOffsetYDp = it)) }
                                         BarStepSetting(Icons.Rounded.SwapHoriz, "Separación entre apps", "${settings.appSpacingDp.roundToInt()} dp", settings.appSpacingDp, 8f, 40f, 2f) { update(settings.copy(appSpacingDp = it)) }
                                         ToggleSetting(Icons.Rounded.Apps, "Incluir apps móviles", "Apps de celular en la TV", settings.includeMobile) { update(settings.copy(includeMobile = it)) }
                                         CycleSetting(Icons.Rounded.Category, "Forma de tarjetas", settings.iconShape.title, LauncherIconShape.entries.toList(), settings.iconShape) { update(settings.copy(iconShape = it)) }
@@ -652,9 +648,8 @@ fun LauncherSettingsScreen(
                                         Text("Ajustes de la fila de Continuar Viendo.", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 8.dp))
                                         CycleSetting(Icons.Rounded.ViewAgenda, "Orientación", settings.watchLayout.title, WatchLayout.entries.toList(), settings.watchLayout) { update(settings.copy(watchLayout = it)) }
                                         BarStepSetting(Icons.Rounded.PlayCircle, "Tamaño de tarjetas", "${settings.watchHeightDp.roundToInt()} dp", settings.watchHeightDp, 70f, 150f, 2f) { update(settings.copy(watchHeightDp = it)) }
-                                        BarStepSetting(Icons.Rounded.SwapVert, "Mover fila (Arriba/Abajo)", "${settings.watchOffsetYDp.roundToInt()} dp", settings.watchOffsetYDp, -50f, 150f, 5f) { update(settings.copy(watchOffsetYDp = it)) }
+                                        BarStepSetting(Icons.Rounded.SwapVert, "Mover fila (Arriba/Abajo)", "${settings.watchOffsetYDp.roundToInt()} dp", settings.watchOffsetYDp, -300f, 300f, 5f) { update(settings.copy(watchOffsetYDp = it)) }
                                         BarStepSetting(Icons.Rounded.SwapHoriz, "Separación entre tarjetas", "${settings.watchSpacingDp.roundToInt()} dp", settings.watchSpacingDp, 8f, 40f, 2f) { update(settings.copy(watchSpacingDp = it)) }
-                                        BarStepSetting(Icons.Rounded.Apps, "Separación con fila de Apps", "${settings.rowsGapDp.roundToInt()} dp", settings.rowsGapDp, 16f, 48f, 2f) { update(settings.copy(rowsGapDp = it)) }
                                     }
                                 }
                                 SettingsCategory.SYSTEM -> {
@@ -944,7 +939,7 @@ private fun ThemeCircle(theme: LauncherTheme, selected: Boolean, onClick: (Launc
             .semantics { role = Role.Button; contentDescription = theme.title }
     ) {
         Box(
-            Modifier.size(48.dp).clip(CircleShape).background(fill)
+            Modifier.size(48.dp).clip(CircleShape).background(fill) 
                 .border(
                     width = when { focused -> 3.dp; selected -> 3.dp; else -> 1.dp },
                     color = when { focused -> colors.primary; selected -> colors.primary; else -> colors.outline.copy(alpha = .6f) },
