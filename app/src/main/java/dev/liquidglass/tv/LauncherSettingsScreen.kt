@@ -32,6 +32,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale // <--- ¡ESTA ERA LA QUE FALTABA!
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -222,7 +223,6 @@ internal fun launcherCardLayout(s: LauncherVisualSettings): LauncherCardLayout {
     val watchTop = 240f + s.watchOffsetYDp 
     val effectiveWatchHeight = if (s.watchLayout == WatchLayout.VERTICAL) 280f else s.watchHeightDp
     val automaticAppsTop = watchTop + effectiveWatchHeight + 20f + s.rowsGapDp + 40f
-    // Aumentamos el límite de 688f a 750f para permitir bajarlas más
     val appsTop = min(
         max(automaticAppsTop + s.appOffsetYDp, watchTop + effectiveWatchHeight + 72f),
         750f - s.appHeightDp - 34f 
@@ -274,11 +274,9 @@ class LauncherSettingsStore(
             font = enum("font", LauncherFont.DEFAULT),
             importedFontPath = preferences.getString("imported_font_path", null),
             appHeightDp = preferences.getFloat("app_height", 65f).coerceIn(50f, 120f),
-            // Ampliamos el rango a -50f ... 150f
             appOffsetYDp = preferences.getFloat("app_offset_y", 0f).coerceIn(-50f, 150f),
             appSpacingDp = preferences.getFloat("app_spacing", 12f).coerceIn(8f, 40f),
             watchHeightDp = preferences.getFloat("watch_height", 85f).coerceIn(70f, 150f),
-            // Ampliamos el rango a -50f ... 150f
             watchOffsetYDp = preferences.getFloat("watch_offset_y", 0f).coerceIn(-50f, 150f),
             watchSpacingDp = preferences.getFloat("watch_spacing", 12f).coerceIn(8f, 40f),
             watchLayout = enum("watch_layout", WatchLayout.HORIZONTAL),
@@ -512,7 +510,6 @@ fun LauncherSettingsScreen(
             Surface(modifier.fillMaxSize(), color = scheme.background) {
                 Row(Modifier.fillMaxSize()) {
                     
-                    // --- COLUMNA 1: MENÚ LATERAL FIJO ---
                     Column(
                         Modifier
                             .width(260.dp) 
@@ -546,10 +543,8 @@ fun LauncherSettingsScreen(
                         }
                     }
 
-                    // --- LADO DERECHO ---
                     Column(Modifier.weight(1f).fillMaxHeight().padding(24.dp)) {
                         
-                        // --- VISTA PREVIA FIJA (Arriba) ---
                         Text("Vista previa en vivo", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(12.dp))
                         Box(Modifier.fillMaxWidth().weight(0.45f)) { 
@@ -562,7 +557,6 @@ fun LauncherSettingsScreen(
                         
                         Spacer(Modifier.height(16.dp))
 
-                        // --- AJUSTES CON SCROLL (Abajo) ---
                         Column(Modifier.fillMaxWidth().weight(0.55f).verticalScroll(rememberScrollState())) {
                             when (selectedCategory) {
                                 SettingsCategory.APPEARANCE -> {
@@ -616,7 +610,6 @@ fun LauncherSettingsScreen(
                                 SettingsCategory.APPS -> {
                                     SettingsGroup("Aplicaciones e Íconos") {
                                         BarStepSetting(Icons.Rounded.Apps, "Tamaño de tarjetas de apps", "${settings.appHeightDp.roundToInt()} dp", settings.appHeightDp, 50f, 120f, 2f) { update(settings.copy(appHeightDp = it)) }
-                                        // Rango ampliado
                                         BarStepSetting(Icons.Rounded.SwapVert, "Mover Apps (Arriba/Abajo)", "${settings.appOffsetYDp.roundToInt()} dp", settings.appOffsetYDp, -50f, 150f, 5f) { update(settings.copy(appOffsetYDp = it)) }
                                         BarStepSetting(Icons.Rounded.SwapHoriz, "Separación entre apps", "${settings.appSpacingDp.roundToInt()} dp", settings.appSpacingDp, 8f, 40f, 2f) { update(settings.copy(appSpacingDp = it)) }
                                         ToggleSetting(Icons.Rounded.Apps, "Incluir apps móviles", "Apps de celular en la TV", settings.includeMobile) { update(settings.copy(includeMobile = it)) }
@@ -659,7 +652,6 @@ fun LauncherSettingsScreen(
                                         Text("Ajustes de la fila de Continuar Viendo.", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 8.dp))
                                         CycleSetting(Icons.Rounded.ViewAgenda, "Orientación", settings.watchLayout.title, WatchLayout.entries.toList(), settings.watchLayout) { update(settings.copy(watchLayout = it)) }
                                         BarStepSetting(Icons.Rounded.PlayCircle, "Tamaño de tarjetas", "${settings.watchHeightDp.roundToInt()} dp", settings.watchHeightDp, 70f, 150f, 2f) { update(settings.copy(watchHeightDp = it)) }
-                                        // Rango ampliado
                                         BarStepSetting(Icons.Rounded.SwapVert, "Mover fila (Arriba/Abajo)", "${settings.watchOffsetYDp.roundToInt()} dp", settings.watchOffsetYDp, -50f, 150f, 5f) { update(settings.copy(watchOffsetYDp = it)) }
                                         BarStepSetting(Icons.Rounded.SwapHoriz, "Separación entre tarjetas", "${settings.watchSpacingDp.roundToInt()} dp", settings.watchSpacingDp, 8f, 40f, 2f) { update(settings.copy(watchSpacingDp = it)) }
                                         BarStepSetting(Icons.Rounded.Apps, "Separación con fila de Apps", "${settings.rowsGapDp.roundToInt()} dp", settings.rowsGapDp, 16f, 48f, 2f) { update(settings.copy(rowsGapDp = it)) }
@@ -758,8 +750,6 @@ fun LauncherSettingsScreen(
     }
 }
 
-// --- COMPONENTES REDUCIDOS PARA QUE SE VEAN MÁS ELEGANTES ---
-
 @Composable
 private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(
@@ -786,15 +776,12 @@ private fun SettingsAction(
             .background(if (focused) colors.primary.copy(alpha = .16f) else Color.Transparent)
             .border(2.dp, if (focused) colors.primary else Color.Transparent, shape)
             .semantics { role = Role.Button; contentDescription = "$title. $subtitle" }
-            // Padding vertical reducido
             .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp), 
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Icono reducido
         Icon(icon, null, tint = colors.primary.copy(alpha = if (enabled) 1f else .4f), modifier = Modifier.size(20.dp))
         Column(Modifier.weight(1f)) {
-            // Texto más pequeño
             Text(title, style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurface.copy(alpha = if (enabled) 1f else .4f))
             Text(subtitle, style = MaterialTheme.typography.labelMedium,
@@ -860,7 +847,6 @@ private fun BarStepSetting(
                 } else false
             }
             .semantics { role = Role.Button; contentDescription = "$title. $valueLabel" }
-            // Padding reducido
             .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -871,7 +857,7 @@ private fun BarStepSetting(
             }
         }
         Spacer(Modifier.height(8.dp))
-        BoxWithConstraints(Modifier.fillMaxWidth().height(16.dp)) { // Altura de la barra reducida
+        BoxWithConstraints(Modifier.fillMaxWidth().height(16.dp)) { 
             val trackWidth = maxWidth
             val markerX = (trackWidth - 6.dp) * progress
             Box(Modifier.align(Alignment.CenterStart).fillMaxWidth().height(4.dp).clip(CircleShape)
@@ -885,7 +871,6 @@ private fun BarStepSetting(
     }
 }
 
-// Los pickers circulares (Accent, Theme) se dejan igual porque lucen bien.
 @Composable
 private fun AccentCirclePicker(selected: LauncherAccent, onChange: (LauncherAccent) -> Unit) {
     val colors = MaterialTheme.colorScheme
@@ -919,7 +904,7 @@ private fun AccentCircle(accent: LauncherAccent, selected: Boolean, onClick: (La
             .semantics { role = Role.Button; contentDescription = accent.title },
         contentAlignment = Alignment.Center
     ) {
-        val size = when { focused -> 40.dp; selected -> 36.dp; else -> 32.dp } // Más pequeños
+        val size = when { focused -> 40.dp; selected -> 36.dp; else -> 32.dp } 
         Box(
             Modifier.size(size).clip(CircleShape).background(accent.color)
                 .border(
@@ -959,7 +944,7 @@ private fun ThemeCircle(theme: LauncherTheme, selected: Boolean, onClick: (Launc
             .semantics { role = Role.Button; contentDescription = theme.title }
     ) {
         Box(
-            Modifier.size(48.dp).clip(CircleShape).background(fill) // Reducido de 56 a 48
+            Modifier.size(48.dp).clip(CircleShape).background(fill)
                 .border(
                     width = when { focused -> 3.dp; selected -> 3.dp; else -> 1.dp },
                     color = when { focused -> colors.primary; selected -> colors.primary; else -> colors.outline.copy(alpha = .6f) },
@@ -985,7 +970,7 @@ private fun ToggleSetting(
 ) {
     SettingsAction(
         icon, title, "$subtitle · ${if (checked) "Activado" else "Desactivado"}",
-        trailing = { Switch(checked = checked, onCheckedChange = null, modifier = Modifier.scale(0.8f)) }, // Switch más pequeño
+        trailing = { Switch(checked = checked, onCheckedChange = null, modifier = Modifier.scale(0.8f)) }, 
         onClick = { onChange(!checked) }
     )
 }
@@ -1037,7 +1022,6 @@ private fun LauncherLivePreview(
                     androidx.compose.material3.LocalTextStyle.current.copy(fontFamily = previewFont)
             ) {
                 background(Modifier.fillMaxSize())
-                // Barra lateral
                 SettingsGlassPanel(Modifier.offset(d(50f), d(160f)).size(d(80f), d(400f)), radius = d(30f)) {
                     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceEvenly, horizontalAlignment = Alignment.CenterHorizontally) {
                         listOf(Icons.Rounded.Home, Icons.Rounded.Star, Icons.Rounded.Settings).forEach { icon ->
@@ -1045,14 +1029,12 @@ private fun LauncherLivePreview(
                         }
                     }
                 }
-                // Panel de saludo
                 SettingsGlassPanel(Modifier.offset(d(160f), d(42f)).size(d(640f), d(104f))) {
                     Column(Modifier.padding(d(20f))) {
                         Text("Tu Android TV", fontSize = (28f * scale).sp, color = textOnGlass)
                         Text("Vista previa del launcher", fontSize = (15f * scale).sp, color = textOnGlassSecondary)
                     }
                 }
-                // Reloj
                 LauncherClock(
                     scale = scale,
                     primary = textOnGlass,
@@ -1064,7 +1046,6 @@ private fun LauncherLivePreview(
                 )
                 Text("Continuar viendo", Modifier.offset(d(160f), d(geometry.watchTop - 40f)),
                     color = textOnGlass, fontSize = (22f * scale).sp)
-                // Fila de Continuar viendo
                 val watchCardW = if (watchLayout == WatchLayout.HORIZONTAL) 360f else 180f
                 val watchCardH = if (watchLayout == WatchLayout.HORIZONTAL) s.watchHeightDp else 280f
                 Row(
@@ -1112,7 +1093,6 @@ private fun LauncherLivePreview(
                         }
                     }
                 }
-                // Fila de Apps
                 Text("Apps", Modifier.offset(d(160f), d(geometry.appsTop - 40f)),
                     color = textOnGlass, fontSize = (22f * scale).sp)
                 val samples = (listOfNotNull(selected) + apps).distinctBy { it.packageName }.take(8)
