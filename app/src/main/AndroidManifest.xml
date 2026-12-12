@@ -1,15 +1,50 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-feature android:name="android.software.leanback" android:required="true" />
+    
+    <!-- Cambiado a false para que también se pueda instalar y abrir en celulares -->
+    <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+
+    <!-- Permiso para que Android TV 11 nos deje leer "Continuar viendo" -->
+    <uses-permission android:name="com.android.tv.permission.READ_TV_LISTINGS" />
+
     <queries>
         <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LEANBACK_LAUNCHER" /></intent>
         <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
     </queries>
-    <application android:label="Liquid Glass TV" android:icon="@drawable/ic_launcher" android:banner="@drawable/tv_banner" android:theme="@style/Theme.LiquidGlassTV" android:allowBackup="false" android:supportsRtl="true">
-        <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="landscape">
-            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LEANBACK_LAUNCHER" /></intent-filter>
-            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.HOME" /><category android:name="android.intent.category.DEFAULT" /></intent-filter>
+    
+    <application 
+        android:label="Liquid Glass TV" 
+        android:icon="@drawable/ic_launcher" 
+        android:banner="@drawable/tv_banner" 
+        android:theme="@style/Theme.LiquidGlassTV" 
+        android:allowBackup="false" 
+        android:supportsRtl="true">
+        
+        <activity 
+            android:name=".MainActivity" 
+            android:exported="true" 
+            android:screenOrientation="landscape">
+            
+            <!-- 1. Para que aparezca en la TV -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+
+            <!-- 2. Para que aparezca en el menú de tu celular -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!-- 3. Para que funcione como Inicio (Home) en la TV -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            
         </activity>
     </application>
 </manifest>
