@@ -747,10 +747,7 @@ fun LauncherSettingsScreen(
     }
 }
 
-// Necesitamos importar esto para el grid de apps
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+
 
 @Composable
 private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
