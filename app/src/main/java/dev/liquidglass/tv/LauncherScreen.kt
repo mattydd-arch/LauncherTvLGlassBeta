@@ -397,7 +397,7 @@ fun LauncherScreen() {
             )
             // ---- Continuar viendo ----
             val watchLayout = visualSettings.watchLayout
-            val watchCardW = if (watchLayout == WatchLayout.HORIZONTAL) 346f else 180f
+            val watchCardW = if (watchLayout == WatchLayout.HORIZONTAL) 360f else 180f
             val watchCardH = if (watchLayout == WatchLayout.HORIZONTAL) visualSettings.watchHeightDp else 280f
             val watchRowH = watchCardH + 16f
             Text("Continuar viendo", Modifier.offset(x0 + d(138), y0 + df(cardLayout.watchTop - 40f)),
@@ -581,13 +581,6 @@ fun LauncherScreen() {
 }
 
 /**
- * Forma compartida por las tarjetas de app: respeta el radio configurado
- * en Ajustes (cornerDp) y se escala con la escena para que se vea igual
- * en cualquier resolución de TV.
- *
- * ÚNICA definición en el archivo. No duplicar.
- */
-/**
  * Portada de la tarjeta de app:
  *  - Si hay icono personalizado lo usa (bitmap, painter o ruta/URL).
  *  - Si no, intenta el banner de TV (getApplicationBanner).
@@ -759,8 +752,6 @@ private fun AppCard(
  * Tarjeta de "Continuar viendo":
  *  - HORIZONTAL (por defecto): thumbnail 16:9 al lado del texto.
  *  - VERTICAL: poster 2:3 arriba del texto.
- *  - Usa la mejor artwork disponible del proveedor; Coil pide tamaño adecuado
- *    para evitar pixelación.
  */
 @Composable
 private fun WatchCard(
@@ -802,12 +793,53 @@ private fun WatchCard(
     ) {
         if (isHorizontal) {
             Row(
-                Modifier.fillMaxSize().padding((14 * scale).dp),
-                horizontalArrangement = Arrangement.spacedBy((16 * scale).dp)
+                Modifier.fillMaxSize().padding((10 * scale).dp),
+                horizontalArrangement = Arrangement.spacedBy((12 * scale).dp)
             ) {
                 Box(
-                    Modifier.width((150 * scale).dp).fillMaxHeight()
-                        .clip(RoundedCornerShape((14 * scale).dp))
+                    Modifier.width((120 * scale).dp).fillMaxHeight()
+                        .clip(RoundedCornerShape((10 * scale).dp))
+                        .background(Brush.linearGradient(listOf(accent.copy(alpha = .75f), Color(0xFF172C44)))),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (imageRequest != null) {
+                        AsyncImage(
+                            model = imageRequest,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(Icons.Rounded.PlayCircle, null, tint = Color.White.copy(alpha = .9f),
+                            modifier = Modifier.size((30 * scale).dp))
+                    }
+                }
+                Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
+                    Column(verticalArrangement = Arrangement.spacedBy((3 * scale).dp)) {
+                        Text(item.title, color = primary, fontWeight = FontWeight.SemiBold,
+                            fontSize = (15 * scale).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(item.subtitle, color = secondary, fontSize = (11 * scale).sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(item.platform, color = accent, fontSize = (10 * scale).sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    LinearProgressIndicator(
+                        progress = { item.progress.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().height((3 * scale).dp).clip(CircleShape),
+                        color = accent,
+                        trackColor = Color.White.copy(alpha = .14f)
+                    )
+                }
+            }
+        } else {
+            // Vertical: poster arriba, texto y progreso abajo.
+            Column(
+                Modifier.fillMaxSize().padding((8 * scale).dp),
+                verticalArrangement = Arrangement.spacedBy((4 * scale).dp)
+            ) {
+                Box(
+                    Modifier.fillMaxWidth().weight(1f)
+                        .clip(RoundedCornerShape((10 * scale).dp))
                         .background(Brush.linearGradient(listOf(accent.copy(alpha = .75f), Color(0xFF172C44)))),
                     contentAlignment = Alignment.Center
                 ) {
@@ -823,50 +855,9 @@ private fun WatchCard(
                             modifier = Modifier.size((38 * scale).dp))
                     }
                 }
-                Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
-                    Column(verticalArrangement = Arrangement.spacedBy((5 * scale).dp)) {
-                        Text(item.title, color = primary, fontWeight = FontWeight.SemiBold,
-                            fontSize = (18 * scale).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(item.subtitle, color = secondary, fontSize = (12 * scale).sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(item.platform, color = accent, fontSize = (11 * scale).sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    LinearProgressIndicator(
-                        progress = { item.progress.coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth().height((4 * scale).dp).clip(CircleShape),
-                        color = accent,
-                        trackColor = Color.White.copy(alpha = .14f)
-                    )
-                }
-            }
-        } else {
-            // Vertical: poster arriba, texto y progreso abajo.
-            Column(
-                Modifier.fillMaxSize().padding((10 * scale).dp),
-                verticalArrangement = Arrangement.spacedBy((6 * scale).dp)
-            ) {
-                Box(
-                    Modifier.fillMaxWidth().weight(1f)
-                        .clip(RoundedCornerShape((14 * scale).dp))
-                        .background(Brush.linearGradient(listOf(accent.copy(alpha = .75f), Color(0xFF172C44)))),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (imageRequest != null) {
-                        AsyncImage(
-                            model = imageRequest,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Icon(Icons.Rounded.PlayCircle, null, tint = Color.White.copy(alpha = .9f),
-                            modifier = Modifier.size((48 * scale).dp))
-                    }
-                }
                 Text(item.title, color = primary, fontWeight = FontWeight.SemiBold,
-                    fontSize = (14 * scale).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(item.platform, color = accent, fontSize = (10 * scale).sp,
+                    fontSize = (12 * scale).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(item.platform, color = accent, fontSize = (9 * scale).sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 LinearProgressIndicator(
                     progress = { item.progress.coerceIn(0f, 1f) },
