@@ -67,7 +67,6 @@ import kotlin.math.roundToInt
 
 private enum class Section { HOME, FAVORITES, GAMES }
 
-/** Modelo local: no depende de proveedores de demostración ni de WatchItem externos. */
 private data class LauncherWatchItem(
     val id: String,
     val title: String,
@@ -82,7 +81,6 @@ private data class WatchMedia(
     val intentUri: String
 )
 
-/** Conserva el deep link y sus extras; no habilita URI_ALLOW_UNSAFE. */
 private fun watchNextIntent(uri: String): Intent? = runCatching {
     Intent.parseUri(uri, Intent.URI_INTENT_SCHEME).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -103,7 +101,6 @@ private fun launchWatchNext(context: Context, uri: String): Boolean {
     return runCatching { context.startActivity(intent) }.isSuccess
 }
 
-/** Android TV 8+: solo filas reales, visibles y con una actividad resoluble. */
 @Suppress("NewApi")
 private fun loadWatchNext(context: Context): Pair<List<LauncherWatchItem>, Map<String, WatchMedia>> {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return emptyList<LauncherWatchItem>() to emptyMap()
@@ -162,7 +159,6 @@ private fun loadWatchNext(context: Context): Pair<List<LauncherWatchItem>, Map<S
     return items to media
 }
 
-/** Registra el ContentObserver de Watch Next sin romper el lint de API 26. */
 @Suppress("NewApi")
 private fun registerWatchNextObserver(context: Context, observer: ContentObserver): Boolean =
     Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && runCatching {
@@ -233,7 +229,6 @@ fun LauncherScreen() {
         }
     }
 
-    // Carga real: la ausencia de programas nunca crea tarjetas ficticias.
     LaunchedEffect(refresh, includeMobile) {
         loading = true
         try {
@@ -336,9 +331,9 @@ fun LauncherScreen() {
                 androidx.compose.material3.LocalTextStyle.current.copy(fontFamily = uiFontFamily)
         ) {
             LauncherWallpaper(visualSettings, Modifier.fillMaxSize())
-            // ---- Barra lateral ----
-            SettingsGlassPanel(Modifier.offset(x0 + d(30), y0 + d(162)).size(d(76), d(396)), radius = df(visualSettings.cornerDp)) {
-                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceEvenly, horizontalAlignment = Alignment.CenterHorizontally) {
+            // ---- Barra lateral (Movida un poco a la derecha y más estilizada) ----
+            SettingsGlassPanel(Modifier.offset(x0 + d(50), y0 + d(160)).size(d(80), d(400)), radius = df(30f)) {
+                Column(Modifier.fillMaxSize().padding(vertical = d(20)), verticalArrangement = Arrangement.SpaceEvenly, horizontalAlignment = Alignment.CenterHorizontally) {
                     val icons = listOf(Icons.Rounded.Home, Icons.Rounded.Search, Icons.Rounded.Star, Icons.Rounded.SportsEsports, Icons.Rounded.Settings)
                     val labels = listOf("Inicio", "Buscar", "Favoritos", "Categorías y juegos", "Ajustes")
                     icons.forEachIndexed { i, icon ->
@@ -349,7 +344,7 @@ fun LauncherScreen() {
                             3 -> section == Section.GAMES
                             else -> false
                         }
-                        Box(Modifier.size(d(54)).focusRequester(dockFocus[i])
+                        Box(Modifier.size(d(50)).focusRequester(dockFocus[i])
                             .focusProperties {
                                 up = if (i == 0) FocusRequester.Cancel else dockFocus[i - 1]
                                 down = if (i == 4) FocusRequester.Cancel else dockFocus[i + 1]
@@ -360,8 +355,8 @@ fun LauncherScreen() {
                                 if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionRight) { contentFocus(); true } else false
                             }
                             .clip(CircleShape)
-                            .background(if (focused) LocalLauncherVisualSettings.current.accent.color.copy(alpha = .20f) else if (active) textOnGlass.copy(alpha = .10f) else Color.Transparent)
-                            .border(if (focused) 2.dp else 1.dp, if (focused) LocalLauncherVisualSettings.current.accent.color else Color.Transparent, CircleShape)
+                            .background(if (focused) LocalLauncherVisualSettings.current.accent.color.copy(alpha = .25f) else if (active) Color.White.copy(alpha = .15f) else Color.Transparent)
+                            .border(if (focused) 2.dp else 0.dp, if (focused) LocalLauncherVisualSettings.current.accent.color else Color.Transparent, CircleShape)
                             .semantics { contentDescription = labels[i]; role = Role.Button }
                             .clickable {
                                 when (i) {
@@ -372,13 +367,13 @@ fun LauncherScreen() {
                                     4 -> { dialog = null; actionApp = null; showSettings = true }
                                 }
                             }, contentAlignment = Alignment.Center) {
-                            Icon(icon, null, tint = if (focused || active) LocalLauncherVisualSettings.current.accent.color else textOnGlass, modifier = Modifier.size(d(26)))
+                            Icon(icon, null, tint = if (focused || active) LocalLauncherVisualSettings.current.accent.color else textOnGlass.copy(alpha = .8f), modifier = Modifier.size(d(28)))
                         }
                     }
                 }
             }
             // ---- Panel de saludo ----
-            SettingsGlassPanel(Modifier.offset(x0 + d(138), y0 + d(42)).size(d(640), d(104)), radius = df(visualSettings.cornerDp)) {
+            SettingsGlassPanel(Modifier.offset(x0 + d(160), y0 + d(42)).size(d(640), d(104)), radius = df(visualSettings.cornerDp)) {
                 Column(Modifier.padding(horizontal = d(28), vertical = d(20)), verticalArrangement = Arrangement.spacedBy(d(7))) {
                     val greeting = when (LocalTime.now().hour) { in 5..11 -> "Buenos días"; in 12..19 -> "Buenas tardes"; else -> "Buenas noches" }
                     Text(if (name.isBlank()) greeting else "$greeting, $name", fontSize = (28 * scale).sp, fontWeight = FontWeight.SemiBold, color = textOnGlass, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -400,13 +395,13 @@ fun LauncherScreen() {
             val watchCardW = if (watchLayout == WatchLayout.HORIZONTAL) 360f else 180f
             val watchCardH = if (watchLayout == WatchLayout.HORIZONTAL) visualSettings.watchHeightDp else 280f
             val watchRowH = watchCardH + 16f
-            Text("Continuar viendo", Modifier.offset(x0 + d(138), y0 + df(cardLayout.watchTop - 40f)),
+            Text("Continuar viendo", Modifier.offset(x0 + d(160), y0 + df(cardLayout.watchTop - 40f)),
                 fontSize = (22 * scale).sp, fontWeight = FontWeight.SemiBold, color = textOnGlass)
             Text(if (watching.isNotEmpty()) "WATCH NEXT" else "",
                 Modifier.offset(x0 + d(1025), y0 + df(cardLayout.watchTop - 34f)),
                 fontSize = (11 * scale).sp, color = textOnGlassSecondary)
             LazyRow(
-                Modifier.offset(x0 + d(138), y0 + df(cardLayout.watchTop)).size(d(1094), df(watchRowH)),
+                Modifier.offset(x0 + d(160), y0 + df(cardLayout.watchTop)).size(d(1094), df(watchRowH)),
                 state = watchState,
                 contentPadding = PaddingValues(d(8)),
                 horizontalArrangement = Arrangement.spacedBy(df(visualSettings.watchSpacingDp))
@@ -465,7 +460,7 @@ fun LauncherScreen() {
             }
             if (watching.isEmpty()) {
                 SettingsGlassPanel(
-                    Modifier.offset(x0 + d(146), y0 + df(cardLayout.watchTop + 8f))
+                    Modifier.offset(x0 + d(170), y0 + df(cardLayout.watchTop + 8f))
                         .size(d(1078), df(watchCardH)),
                     radius = df(visualSettings.cornerDp)
                 ) {
@@ -486,12 +481,12 @@ fun LauncherScreen() {
                 section == Section.GAMES -> "Apps · Juegos"
                 else -> "Apps"
             }
-            Text(title, Modifier.offset(x0 + d(138), y0 + df(cardLayout.appsTop - 40f)).width(d(900)),
+            Text(title, Modifier.offset(x0 + d(160), y0 + df(cardLayout.appsTop - 40f)).width(d(900)),
                 fontSize = (22 * scale).sp, fontWeight = FontWeight.SemiBold, color = textOnGlass, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("${displayed.size} instaladas", Modifier.offset(x0 + d(1090), y0 + df(cardLayout.appsTop - 34f)),
                 fontSize = (12 * scale).sp, color = textOnGlassSecondary)
             LazyRow(
-                Modifier.offset(x0 + d(138), y0 + df(cardLayout.appsTop)).size(d(1094), df(visualSettings.appHeightDp + 34f)),
+                Modifier.offset(x0 + d(160), y0 + df(cardLayout.appsTop)).size(d(1070), df(visualSettings.appHeightDp + 34f)),
                 state = appsState,
                 contentPadding = PaddingValues(d(8)),
                 horizontalArrangement = Arrangement.spacedBy(df(visualSettings.appSpacingDp))
@@ -531,11 +526,11 @@ fun LauncherScreen() {
             }
             if (displayed.isEmpty()) Text(
                 if (loading) "Cargando aplicaciones…" else "No hay apps en esta vista. Usa el menú para cambiar el filtro.",
-                Modifier.offset(x0 + d(152), y0 + df(cardLayout.appsTop + 48f)),
+                Modifier.offset(x0 + d(172), y0 + df(cardLayout.appsTop + 48f)),
                 fontSize = (17 * scale).sp, color = textOnGlassSecondary)
             if (cardLayout.appsTop + visualSettings.appHeightDp + 34f < 668f)
                 Text("OK  Abrir    ·    Arriba  Continuar viendo    ·    Izquierda  Menú    ·    Mantén OK / Menú  Opciones",
-                    Modifier.offset(x0 + d(138), y0 + d(680)).width(d(1094)),
+                    Modifier.offset(x0 + d(160), y0 + d(680)).width(d(1094)),
                     fontSize = (13 * scale).sp, color = textOnGlassSecondary.copy(alpha = .85f), maxLines = 1)
         }
     }
@@ -580,12 +575,6 @@ fun LauncherScreen() {
     }
 }
 
-/**
- * Portada de la tarjeta de app:
- *  - Si hay icono personalizado lo usa (bitmap, painter o ruta/URL).
- *  - Si no, intenta el banner de TV (getApplicationBanner).
- *  - Si no, cae al icono de la app o a un icono de respaldo.
- */
 @Composable
 private fun LauncherAppCover(
     packageName: String,
@@ -650,7 +639,6 @@ private fun LauncherAppCover(
     }
 }
 
-/** Convierte un Drawable de Android a ImageBitmap apto para Compose. */
 private fun drawableToImageBitmap(drawable: android.graphics.drawable.Drawable): ImageBitmap {
     val w = drawable.intrinsicWidth.takeIf { it > 0 } ?: 320
     val h = drawable.intrinsicHeight.takeIf { it > 0 } ?: 180
@@ -661,12 +649,6 @@ private fun drawableToImageBitmap(drawable: android.graphics.drawable.Drawable):
     return bmp.asImageBitmap()
 }
 
-/**
- * Tarjeta de app rectangular:
- *  - Una sola capa (sin recuadro doble interno).
- *  - El nombre se muestra SOLO al enfocar y por FUERA de la tarjeta (debajo).
- *  - Borde y radio ajustables desde Ajustes (borderDp / cornerDp).
- */
 @Composable
 private fun AppCard(
     app: TvApp,
@@ -682,7 +664,6 @@ private fun AppCard(
     val sceneScale = LocalGlassScene.current.scale
     val focusScale by animateFloatAsState(if (focused) 1.035f else 1f,
         animationSpec = tween(if (s.animations) 140 else 0), label = "appFocus")
-    // La forma y el radio se aplican a toda la portada.
     val cardShape = launcherAppCardShape(s, sceneScale)
     val labelHeight = (22 * sceneScale).dp
     val borderWidthDp = ((if (focused) max(2f, s.borderDp) else s.borderDp) * sceneScale).dp
@@ -703,7 +684,6 @@ private fun AppCard(
             ),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Portada de borde a borde; el icono solo se usa si no existe banner de TV.
         Box(
             Modifier.weight(1f).fillMaxWidth()
                 .graphicsLayer { scaleX = focusScale; scaleY = focusScale }
@@ -728,7 +708,6 @@ private fun AppCard(
                     .size((14 * sceneScale).dp)
             )
         }
-        // Nombre SOLO al enfocar, FUERA de la tarjeta (debajo).
         Box(
             Modifier.fillMaxWidth().height(labelHeight),
             contentAlignment = Alignment.Center
@@ -748,11 +727,6 @@ private fun AppCard(
     }
 }
 
-/**
- * Tarjeta de "Continuar viendo":
- *  - HORIZONTAL (por defecto): thumbnail 16:9 al lado del texto.
- *  - VERTICAL: poster 2:3 arriba del texto.
- */
 @Composable
 private fun WatchCard(
     item: LauncherWatchItem,
@@ -797,7 +771,7 @@ private fun WatchCard(
                 horizontalArrangement = Arrangement.spacedBy((12 * scale).dp)
             ) {
                 Box(
-                    Modifier.width((120 * scale).dp).fillMaxHeight()
+                    Modifier.width((110 * scale).dp).fillMaxHeight()
                         .clip(RoundedCornerShape((10 * scale).dp))
                         .background(Brush.linearGradient(listOf(accent.copy(alpha = .75f), Color(0xFF172C44)))),
                     contentAlignment = Alignment.Center
@@ -811,13 +785,13 @@ private fun WatchCard(
                         )
                     } else {
                         Icon(Icons.Rounded.PlayCircle, null, tint = Color.White.copy(alpha = .9f),
-                            modifier = Modifier.size((30 * scale).dp))
+                            modifier = Modifier.size((28 * scale).dp))
                     }
                 }
                 Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
                     Column(verticalArrangement = Arrangement.spacedBy((3 * scale).dp)) {
                         Text(item.title, color = primary, fontWeight = FontWeight.SemiBold,
-                            fontSize = (15 * scale).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            fontSize = (14 * scale).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(item.subtitle, color = secondary, fontSize = (11 * scale).sp,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(item.platform, color = accent, fontSize = (10 * scale).sp,
@@ -832,7 +806,6 @@ private fun WatchCard(
                 }
             }
         } else {
-            // Vertical: poster arriba, texto y progreso abajo.
             Column(
                 Modifier.fillMaxSize().padding((8 * scale).dp),
                 verticalArrangement = Arrangement.spacedBy((4 * scale).dp)
