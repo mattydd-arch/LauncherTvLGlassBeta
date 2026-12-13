@@ -324,6 +324,11 @@ fun LauncherScreen() {
         val isDarkTheme = visualSettings.theme == LauncherTheme.DARK
         val textOnGlass = if (isDarkTheme) Color.White else Color(0xFF1B2430)
         val textOnGlassSecondary = if (isDarkTheme) Muted else Color(0xFF536070)
+        
+        // --- COLORES DE LA BARRA LATERAL (Sólidos, sin acento) ---
+        val sideBarBg = if (isDarkTheme) Color(0xFF1E1E24) else Color(0xFFE2E2E5)
+        val sideBarFocusedBg = if (isDarkTheme) Color(0xFF3A3A44) else Color(0xFFC5C5D0)
+        val sideBarIconColor = if (isDarkTheme) Color.White.copy(alpha = 0.7f) else Color.Black.copy(alpha = 0.7f)
 
         CompositionLocalProvider(
             LocalGlassScene provides scene,
@@ -332,8 +337,15 @@ fun LauncherScreen() {
                 androidx.compose.material3.LocalTextStyle.current.copy(fontFamily = uiFontFamily)
         ) {
             LauncherWallpaper(visualSettings, Modifier.fillMaxSize())
-            // ---- Barra lateral ----
-            SettingsGlassPanel(Modifier.offset(x0 + d(50), y0 + d(160)).size(d(80), d(400)), radius = df(30f)) {
+            
+            // ---- Barra lateral Sólida ----
+            Box(
+                Modifier.offset(x0 + d(50), y0 + d(160))
+                    .size(d(80), d(400))
+                    .clip(RoundedCornerShape(d(40)))
+                    .background(sideBarBg)
+                    .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(d(40)))
+            ) {
                 Column(Modifier.fillMaxSize().padding(vertical = d(20)), verticalArrangement = Arrangement.SpaceEvenly, horizontalAlignment = Alignment.CenterHorizontally) {
                     val icons = listOf(Icons.Rounded.Home, Icons.Rounded.Search, Icons.Rounded.Star, Icons.Rounded.SportsEsports, Icons.Rounded.Settings)
                     val labels = listOf("Inicio", "Buscar", "Favoritos", "Categorías y juegos", "Ajustes")
@@ -356,8 +368,7 @@ fun LauncherScreen() {
                                 if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionRight) { contentFocus(); true } else false
                             }
                             .clip(CircleShape)
-                            .background(if (focused) LocalLauncherVisualSettings.current.accent.color.copy(alpha = .25f) else if (active) Color.White.copy(alpha = .15f) else Color.Transparent)
-                            .border(if (focused) 2.dp else 0.dp, if (focused) LocalLauncherVisualSettings.current.accent.color else Color.Transparent, CircleShape)
+                            .background(if (focused) sideBarFocusedBg else Color.Transparent)
                             .semantics { contentDescription = labels[i]; role = Role.Button }
                             .clickable {
                                 when (i) {
@@ -368,7 +379,7 @@ fun LauncherScreen() {
                                     4 -> { dialog = null; actionApp = null; showSettings = true }
                                 }
                             }, contentAlignment = Alignment.Center) {
-                            Icon(icon, null, tint = if (focused || active) LocalLauncherVisualSettings.current.accent.color else textOnGlass.copy(alpha = .8f), modifier = Modifier.size(d(28)))
+                            Icon(icon, null, tint = if (focused || active) (if (isDarkTheme) Color.White else Color.Black) else sideBarIconColor, modifier = Modifier.size(d(28)))
                         }
                     }
                 }
@@ -463,12 +474,17 @@ fun LauncherScreen() {
                 SettingsGlassPanel(
                     Modifier.offset(x0 + d(170), y0 + df(cardLayout.watchTop + 8f))
                         .size(d(1078), df(watchCardH))
-                        .focusable() // <-- Ahora es seleccionable
+                        .focusable()
                         .clickable {
-                            // <-- Abre los ajustes para que el usuario revise permisos
-                            runCatching {
-                                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
-                            }.onFailure { notify("No se pudo abrir la configuración.") }
+                            try {
+                                // Intentar abrir la pantalla de "Inicio" (Home) de Android TV
+                                context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                notify("Selecciona Liquid Glass TV como Inicio")
+                            } catch (e: Exception) {
+                                // Si falla (algunas TVs lo tienen oculto), abrimos los ajustes generales
+                                context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                notify("Ve a Aplicaciones > Inicio y elige este launcher")
+                            }
                         },
                     radius = df(visualSettings.cornerDp)
                 ) {
@@ -477,7 +493,7 @@ fun LauncherScreen() {
                         verticalArrangement = Arrangement.spacedBy(d(8))) {
                         Text(if (loading) "Cargando Continuar viendo…" else "No hay contenido disponible para continuar.",
                             color = textOnGlass, fontSize = (18 * scale).sp)
-                        Text("Presiona OK aquí para abrir los ajustes de la app y verificar los permisos de TV.",
+                        Text("Presiona OK aquí para abrir los ajustes de Inicio.\nAndroid TV requiere que esta app sea el Launcher Predeterminado para dar acceso a los datos.",
                             color = textOnGlassSecondary, fontSize = (13 * scale).sp, textAlign = TextAlign.Center)
                     }
                 }
@@ -559,19 +575,22 @@ fun LauncherScreen() {
     }
     actionApp?.let { app ->
         val pinned = app.packageName in favorites
+        val currentIndex = favorites.indexOf(app.packageName)
         AlertDialog(onDismissRequest = { dismissDialog() }, title = { Text(app.label) }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 TvDialogButton(if (pinned) "Quitar de favoritos" else "Fijar en favoritos", initial = true) {
                     persistFavorites(if (pinned) favorites - app.packageName else favorites + app.packageName); dismissDialog()
                 }
+                // --- NUEVOS BOTONES PARA MOVER EN CALIENTE ---
                 if (pinned) {
-                    TvDialogButton("Mover favorito a la izquierda", enabled = favorites.indexOf(app.packageName) > 0) {
+                    TvDialogButton("Mover a la izquierda ←", enabled = currentIndex > 0) {
                         persistFavorites(moveFavorite(favorites, app.packageName, -1)); dismissDialog()
                     }
-                    TvDialogButton("Mover favorito a la derecha", enabled = favorites.indexOf(app.packageName) < favorites.lastIndex) {
+                    TvDialogButton("Mover a la derecha →", enabled = currentIndex in 0 until favorites.lastIndex) {
                         persistFavorites(moveFavorite(favorites, app.packageName, 1)); dismissDialog()
                     }
                 }
+                // ---------------------------------------------
                 TvDialogButton("Apariencia e íconos") { dismissDialog(); showSettings = true }
                 TvDialogButton("Información de la aplicación") {
                     runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.packageName}"))) }
