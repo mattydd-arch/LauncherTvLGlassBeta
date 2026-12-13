@@ -52,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -202,6 +203,7 @@ fun LauncherScreen() {
     var focusEpoch by remember { mutableIntStateOf(0) }
     val dockFocus = remember { List(5) { FocusRequester() } }
     val watchFocus = remember(watching) { watching.map { FocusRequester() } }
+    val emptyWatchFocus = remember { FocusRequester() } // NUEVO: Foco para la tarjeta vacía
     val displayed = remember(apps, favorites, section, search) {
         orderApps(apps, favorites).filter {
             (section != Section.FAVORITES || it.packageName in favorites) &&
@@ -215,13 +217,14 @@ fun LauncherScreen() {
     fun notify(text: String) { Toast.makeText(context, text, Toast.LENGTH_SHORT).show() }
     fun dismissDialog() { dialog = null; actionApp = null; focusEpoch++ }
     fun persistFavorites(value: List<String>) { favorites = value; prefs.favorites = value }
+    
     fun contentFocus() {
         scope.launch {
             if (displayed.isNotEmpty()) {
                 appsState.scrollToItem(0)
                 withFrameNanos { }
                 runCatching { appFocus[displayed.first().packageName]?.requestFocus() }
-            } else if (watchFocus.isNotEmpty()) {
+            } else if (watching.isNotEmpty()) {
                 watchState.scrollToItem(0)
                 withFrameNanos { }
                 runCatching { watchFocus.first().requestFocus() }
@@ -325,7 +328,6 @@ fun LauncherScreen() {
         val textOnGlass = if (isDarkTheme) Color.White else Color(0xFF1B2430)
         val textOnGlassSecondary = if (isDarkTheme) Muted else Color(0xFF536070)
         
-        // --- COLORES DE LA BARRA LATERAL (Sólidos, sin acento) ---
         val sideBarBg = if (isDarkTheme) Color(0xFF1E1E24) else Color(0xFFE2E2E5)
         val sideBarFocusedBg = if (isDarkTheme) Color(0xFF3A3A44) else Color(0xFFC5C5D0)
         val sideBarIconColor = if (isDarkTheme) Color.White.copy(alpha = 0.7f) else Color.Black.copy(alpha = 0.7f)
@@ -412,76 +414,77 @@ fun LauncherScreen() {
             Text(if (watching.isNotEmpty()) "WATCH NEXT" else "",
                 Modifier.offset(x0 + d(1025), y0 + df(cardLayout.watchTop - 34f)),
                 fontSize = (11 * scale).sp, color = textOnGlassSecondary)
-            LazyRow(
-                Modifier.offset(x0 + d(160), y0 + df(cardLayout.watchTop)).size(d(1094), df(watchRowH)),
-                state = watchState,
-                contentPadding = PaddingValues(d(8)),
-                horizontalArrangement = Arrangement.spacedBy(df(visualSettings.watchSpacingDp))
-            ) {
-                itemsIndexed(watching, key = { _, item -> item.id }) { index, item ->
-                    WatchCard(
-                        item = item,
-                        media = watchMedia[item.id],
-                        layout = watchLayout,
-                        scale = scale,
-                        modifier = Modifier.size(d(watchCardW.toInt()), df(watchCardH))
-                            .focusRequester(watchFocus[index])
-                            .focusProperties {
-                                left = if (index == 0) dockFocus[0] else watchFocus[index - 1]
-                                right = if (index == watching.lastIndex) FocusRequester.Cancel else watchFocus[index + 1]
-                                up = FocusRequester.Cancel
-                            }
-                            .onPreviewKeyEvent { event ->
-                                if (event.type != KeyEventType.KeyDown) false
-                                else when (event.key) {
-                                    Key.DirectionDown -> {
-                                        scope.launch {
-                                            val targetIndex = min(index, displayed.lastIndex)
-                                            val target = displayed.getOrNull(targetIndex)
-                                            if (target != null) {
-                                                appsState.scrollToItem(targetIndex)
-                                                withFrameNanos { }
-                                                runCatching { appFocus[target.packageName]?.requestFocus() }
-                                            } else runCatching { dockFocus[0].requestFocus() }
-                                        }
-                                        true
-                                    }
-                                    Key.DirectionLeft, Key.DirectionRight -> {
-                                        val targetIndex = index + if (event.key == Key.DirectionLeft) -1 else 1
-                                        scope.launch {
-                                            if (targetIndex < 0) runCatching { dockFocus[0].requestFocus() }
-                                            else if (targetIndex <= watching.lastIndex) {
-                                                watchState.scrollToItem(targetIndex)
-                                                withFrameNanos { }
-                                                runCatching { watchFocus.getOrNull(targetIndex)?.requestFocus() }
-                                            }
-                                        }
-                                        true
-                                    }
-                                    else -> false
+            
+            if (watching.isNotEmpty()) {
+                LazyRow(
+                    Modifier.offset(x0 + d(160), y0 + df(cardLayout.watchTop)).size(d(1094), df(watchRowH)),
+                    state = watchState,
+                    contentPadding = PaddingValues(d(8)),
+                    horizontalArrangement = Arrangement.spacedBy(df(visualSettings.watchSpacingDp))
+                ) {
+                    itemsIndexed(watching, key = { _, item -> item.id }) { index, item ->
+                        WatchCard(
+                            item = item,
+                            media = watchMedia[item.id],
+                            layout = watchLayout,
+                            scale = scale,
+                            modifier = Modifier.size(d(watchCardW.toInt()), df(watchCardH))
+                                .focusRequester(watchFocus[index])
+                                .focusProperties {
+                                    left = if (index == 0) dockFocus[0] else watchFocus[index - 1]
+                                    right = if (index == watching.lastIndex) FocusRequester.Cancel else watchFocus[index + 1]
+                                    up = FocusRequester.Cancel
                                 }
+                                .onPreviewKeyEvent { event ->
+                                    if (event.type != KeyEventType.KeyDown) false
+                                    else when (event.key) {
+                                        Key.DirectionDown -> {
+                                            scope.launch {
+                                                val targetIndex = min(index, displayed.lastIndex)
+                                                val target = displayed.getOrNull(targetIndex)
+                                                if (target != null) {
+                                                    appsState.scrollToItem(targetIndex)
+                                                    withFrameNanos { }
+                                                    runCatching { appFocus[target.packageName]?.requestFocus() }
+                                                } else runCatching { dockFocus[0].requestFocus() }
+                                            }
+                                            true
+                                        }
+                                        Key.DirectionLeft, Key.DirectionRight -> {
+                                            val targetIndex = index + if (event.key == Key.DirectionLeft) -1 else 1
+                                            scope.launch {
+                                                if (targetIndex < 0) runCatching { dockFocus[0].requestFocus() }
+                                                else if (targetIndex <= watching.lastIndex) {
+                                                    watchState.scrollToItem(targetIndex)
+                                                    withFrameNanos { }
+                                                    runCatching { watchFocus.getOrNull(targetIndex)?.requestFocus() }
+                                                }
+                                            }
+                                            true
+                                        }
+                                        else -> false
+                                    }
+                                }
+                        ) {
+                            val intentUri = watchMedia[item.id]?.intentUri
+                            if (intentUri == null || !launchWatchNext(context, intentUri)) {
+                                notify("El contenido ya no está disponible en su aplicación.")
+                                refresh++
                             }
-                    ) {
-                        val intentUri = watchMedia[item.id]?.intentUri
-                        if (intentUri == null || !launchWatchNext(context, intentUri)) {
-                            notify("El contenido ya no está disponible en su aplicación.")
-                            refresh++
                         }
                     }
                 }
-            }
-            if (watching.isEmpty()) {
+            } else {
                 SettingsGlassPanel(
                     Modifier.offset(x0 + d(170), y0 + df(cardLayout.watchTop + 8f))
                         .size(d(1078), df(watchCardH))
+                        .focusRequester(emptyWatchFocus) // <-- AQUI ASIGNAMOS EL FOCO
                         .focusable()
                         .clickable {
                             try {
-                                // Intentar abrir la pantalla de "Inicio" (Home) de Android TV
                                 context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                                 notify("Selecciona Liquid Glass TV como Inicio")
                             } catch (e: Exception) {
-                                // Si falla (algunas TVs lo tienen oculto), abrimos los ajustes generales
                                 context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                                 notify("Ve a Aplicaciones > Inicio y elige este launcher")
                             }
@@ -523,18 +526,23 @@ fun LauncherScreen() {
                             .focusProperties {
                                 if (index == 0) left = dockFocus[0]
                                 if (index == displayed.lastIndex) right = FocusRequester.Cancel
-                                up = watchFocus.getOrNull(min(index, watchFocus.lastIndex)) ?: dockFocus[0]
+                                // Si hay contenido, va al WatchFocus. Si no hay, va a la tarjeta vacía.
+                                up = if (watching.isNotEmpty()) watchFocus.getOrNull(min(index, watchFocus.lastIndex)) ?: dockFocus[0] else emptyWatchFocus
                                 down = FocusRequester.Cancel
                             }
                             .onPreviewKeyEvent { event ->
                                 if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
                                     scope.launch {
-                                        val targetIndex = min(index, watching.lastIndex)
-                                        if (targetIndex >= 0) {
-                                            watchState.scrollToItem(targetIndex)
-                                            withFrameNanos { }
-                                            runCatching { watchFocus.getOrNull(targetIndex)?.requestFocus() }
-                                        } else runCatching { dockFocus[0].requestFocus() }
+                                        if (watching.isNotEmpty()) {
+                                            val targetIndex = min(index, watching.lastIndex)
+                                            if (targetIndex >= 0) {
+                                                watchState.scrollToItem(targetIndex)
+                                                withFrameNanos { }
+                                                runCatching { watchFocus.getOrNull(targetIndex)?.requestFocus() }
+                                            } else runCatching { dockFocus[0].requestFocus() }
+                                        } else {
+                                            runCatching { emptyWatchFocus.requestFocus() }
+                                        }
                                     }
                                     true
                                 } else false
@@ -573,34 +581,90 @@ fun LauncherScreen() {
             confirmButton = { TvDialogButton("Juegos", initial = true) { section = Section.GAMES; search = ""; dismissDialog() } },
             dismissButton = { TvDialogButton("Todas las apps") { section = Section.HOME; search = ""; dismissDialog() } })
     }
+    
+    // --- NUEVO MENÚ CONTEXTUAL FLOTANTE (Pequeño y elegante) ---
     actionApp?.let { app ->
         val pinned = app.packageName in favorites
         val currentIndex = favorites.indexOf(app.packageName)
-        AlertDialog(onDismissRequest = { dismissDialog() }, title = { Text(app.label) }, text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TvDialogButton(if (pinned) "Quitar de favoritos" else "Fijar en favoritos", initial = true) {
-                    persistFavorites(if (pinned) favorites - app.packageName else favorites + app.packageName); dismissDialog()
-                }
-                // --- NUEVOS BOTONES PARA MOVER EN CALIENTE ---
-                if (pinned) {
-                    TvDialogButton("Mover a la izquierda ←", enabled = currentIndex > 0) {
-                        persistFavorites(moveFavorite(favorites, app.packageName, -1)); dismissDialog()
+        
+        Dialog(onDismissRequest = { dismissDialog() }) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (visualSettings.theme == LauncherTheme.DARK) Color(0xFF2A2A35) else Color.White,
+                modifier = Modifier.width(320.dp) // Ancho fijo pequeño
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(
+                        app.label,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (visualSettings.theme == LauncherTheme.DARK) Color.White else Color.Black,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    
+                    ContextMenuItem("Fijar / Quitar de favoritos", Icons.Rounded.Star, initial = true) {
+                        persistFavorites(if (pinned) favorites - app.packageName else favorites + app.packageName); dismissDialog()
                     }
-                    TvDialogButton("Mover a la derecha →", enabled = currentIndex in 0 until favorites.lastIndex) {
-                        persistFavorites(moveFavorite(favorites, app.packageName, 1)); dismissDialog()
+                    
+                    if (pinned) {
+                        ContextMenuItem("Mover a la izquierda", Icons.Rounded.ArrowBack, enabled = currentIndex > 0) {
+                            persistFavorites(moveFavorite(favorites, app.packageName, -1)); dismissDialog()
+                        }
+                        ContextMenuItem("Mover a la derecha", Icons.Rounded.ArrowForward, enabled = currentIndex in 0 until favorites.lastIndex) {
+                            persistFavorites(moveFavorite(favorites, app.packageName, 1)); dismissDialog()
+                        }
+                    } else {
+                         ContextMenuItem("Añadir a favoritos para mover", Icons.Rounded.Info) {
+                             // Explicación simple
+                             Toast.makeText(context, "Primero fíjalo en favoritos para poder moverlo", Toast.LENGTH_SHORT).show()
+                         }
                     }
-                }
-                // ---------------------------------------------
-                TvDialogButton("Apariencia e íconos") { dismissDialog(); showSettings = true }
-                TvDialogButton("Información de la aplicación") {
-                    runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.packageName}"))) }
-                        .onFailure { notify("No se pueden abrir los detalles de esta app.") }
-                    dismissDialog()
+
+                    ContextMenuItem("Apariencia e íconos", Icons.Rounded.Palette) { dismissDialog(); showSettings = true }
+                    ContextMenuItem("Información de la app", Icons.Rounded.Info) {
+                        runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.packageName}"))) }
+                        dismissDialog()
+                    }
                 }
             }
-        }, confirmButton = { TvDialogButton("Cerrar") { dismissDialog() } })
+        }
     }
 }
+
+@Composable
+private fun ContextMenuItem(
+    label: String, 
+    icon: ImageVector, 
+    initial: Boolean = false,
+    enabled: Boolean = true, 
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val requester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { if (initial) requester.requestFocus() }
+    
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .focusRequester(requester)
+            .onFocusChanged { focused = it.isFocused }
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (focused) Color(0xFF4CAF50).copy(alpha = 0.3f) else Color.Transparent)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(icon, null, tint = if (enabled) Color.LightGray else Color.Gray, modifier = Modifier.size(20.dp))
+        Text(
+            label, 
+            color = if (enabled) Color.White else Color.Gray,
+            style = MaterialTheme.typography.bodyMedium
+        )
+    }
+}
+// --------------------------------------------------------------------------
 
 @Composable
 private fun LauncherAppCover(
@@ -708,7 +772,14 @@ private fun AppCard(
                 onClick = onOpen,
                 onLongClick = onActions,
                 onLongClickLabel = "Opciones de aplicación"
-            ),
+            )
+            .onPreviewKeyEvent { event ->
+                // Soporte para abrir opciones con el botón de Menú del control
+                if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_MENU) {
+                    onActions()
+                    true
+                } else false
+            },
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
