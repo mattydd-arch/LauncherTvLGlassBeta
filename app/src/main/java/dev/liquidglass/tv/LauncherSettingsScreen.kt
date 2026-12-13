@@ -18,6 +18,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,12 +35,14 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -57,7 +61,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
@@ -394,7 +397,6 @@ fun LauncherSettingsScreen(
     var resetConfirmation by rememberSaveable { mutableStateOf(false) }
     var selectedCategory by rememberSaveable { mutableStateOf(SettingsCategory.APPEARANCE) }
     var selectedPackage by rememberSaveable { mutableStateOf<String?>(null) }
-    var showAppPicker by rememberSaveable { mutableStateOf(false) }
     var pendingIconPackage by rememberSaveable { mutableStateOf<String?>(null) }
     var status by rememberSaveable { mutableStateOf("No se ha comprobado") }
     var checking by remember { mutableStateOf(false) }
@@ -608,15 +610,14 @@ fun LauncherSettingsScreen(
                                         Divider(color = scheme.outline)
                                         Spacer(Modifier.height(16.dp))
 
-                                        Text("Para cambiar el ícono o mover una app, mantén presionado OK sobre ella en la pantalla principal.", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 8.dp))
+                                        Text("Para mover las apps o cambiar su ícono, ve al inicio, mantén presionado OK sobre la app y elige la opción.", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 8.dp))
                                         
                                         SettingsAction(
                                             Icons.Rounded.Edit, "Asignar ícono personalizado",
                                             "Primero selecciona la app desde el launcher."
                                         ) {
-                                            // Si no hay app seleccionada, avisamos.
                                             if (selectedApp == null) {
-                                                toast("Ve al launcher, mantén OK en una app y entra a 'Apariencia e íconos'.")
+                                                toast("Ve al inicio, mantén OK en una app y entra a 'Apariencia e íconos'.")
                                             } else {
                                                 pendingIconPackage = selectedApp.packageName
                                                 runCatching { iconPicker.launch(arrayOf("image/*")) }.onFailure {
@@ -764,9 +765,11 @@ private fun BarStepSetting(
     onChange: (Float) -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
+    var trackWidthPx by remember { mutableStateOf(1f) }
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(10.dp)
     val progress = ((value - min) / (max - min)).coerceIn(0f, 1f)
+    
     Column(
         Modifier.fillMaxWidth().focusable().onFocusChanged { focused = it.isFocused }
             .clip(shape)
@@ -779,6 +782,19 @@ private fun BarStepSetting(
                     else -> false
                 } else false
             }
+            // SOPORTE TÁCTIL: Permite tocar y arrastrar la barra
+            .pointerInput(min, max) {
+                detectTapGestures { offset ->
+                    val newProgress = (offset.x / trackWidthPx).coerceIn(0f, 1f)
+                    onChange((min + (max - min) * newProgress))
+                }
+            }
+            .pointerInput(min, max) {
+                detectDragGestures { change, _ ->
+                    val newProgress = (change.position.x / trackWidthPx).coerceIn(0f, 1f)
+                    onChange((min + (max - min) * newProgress))
+                }
+            }
             .semantics { role = Role.Button; contentDescription = "$title. $valueLabel" }
             .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
@@ -790,7 +806,9 @@ private fun BarStepSetting(
             }
         }
         Spacer(Modifier.height(8.dp))
-        BoxWithConstraints(Modifier.fillMaxWidth().height(16.dp)) { 
+        BoxWithConstraints(Modifier.fillMaxWidth().height(16.dp).onGloballyPositioned { 
+            trackWidthPx = it.size.width.toFloat() 
+        }) { 
             val trackWidth = maxWidth
             val markerX = (trackWidth - 6.dp) * progress
             Box(Modifier.align(Alignment.CenterStart).fillMaxWidth().height(4.dp).clip(CircleShape)
@@ -956,7 +974,6 @@ private fun LauncherLivePreview(
             ) {
                 background(Modifier.fillMaxSize())
                 
-                // Barra lateral (Preview)
                 val sideBarBg = if (isDark) Color(0xFF1E1E24) else Color(0xFFE2E2E5)
                 Box(
                     Modifier.offset(d(50f), d(160f)).size(d(80f), d(400f))
