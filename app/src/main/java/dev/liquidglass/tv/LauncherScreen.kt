@@ -52,7 +52,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
-import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -197,13 +196,12 @@ fun LauncherScreen() {
     var section by remember { mutableStateOf(Section.HOME) }
     var search by remember { mutableStateOf("") }
     var dialog by remember { mutableStateOf<String?>(null) }
-    var actionApp by remember { mutableStateOf<TvApp?>(null) }
     var lastApp by remember { mutableStateOf<String?>(null) }
     var restoreApp by remember { mutableStateOf<String?>(null) }
     var focusEpoch by remember { mutableIntStateOf(0) }
     val dockFocus = remember { List(5) { FocusRequester() } }
     val watchFocus = remember(watching) { watching.map { FocusRequester() } }
-    val emptyWatchFocus = remember { FocusRequester() } // NUEVO: Foco para la tarjeta vacía
+    val emptyWatchFocus = remember { FocusRequester() }
     val displayed = remember(apps, favorites, section, search) {
         orderApps(apps, favorites).filter {
             (section != Section.FAVORITES || it.packageName in favorites) &&
@@ -215,7 +213,7 @@ fun LauncherScreen() {
     val appsState = rememberLazyListState()
     val watchState = rememberLazyListState()
     fun notify(text: String) { Toast.makeText(context, text, Toast.LENGTH_SHORT).show() }
-    fun dismissDialog() { dialog = null; actionApp = null; focusEpoch++ }
+    fun dismissDialog() { dialog = null; focusEpoch++ }
     fun persistFavorites(value: List<String>) { favorites = value; prefs.favorites = value }
     
     fun contentFocus() {
@@ -268,7 +266,7 @@ fun LauncherScreen() {
         onDispose { context.unregisterReceiver(receiver); lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(displayed.map { it.packageName }, loading, focusEpoch, showSettings) {
-        if (!showSettings && dialog == null && actionApp == null && !loading) {
+        if (!showSettings && dialog == null && !loading) {
             val requested = restoreApp?.takeIf { it in appFocus }
             restoreApp = null
             if (requested != null) {
@@ -280,7 +278,7 @@ fun LauncherScreen() {
     }
     BackHandler(enabled = !showSettings) {
         when {
-            dialog != null || actionApp != null -> dismissDialog()
+            dialog != null -> dismissDialog()
             search.isNotEmpty() || section != Section.HOME -> { search = ""; section = Section.HOME; focusEpoch++ }
             else -> contentFocus()
         }
@@ -300,9 +298,12 @@ fun LauncherScreen() {
         sceneOrigin = IntOffset(p.x.roundToInt(), p.y.roundToInt())
     }.onPreviewKeyEvent { event ->
         if (event.type == KeyEventType.KeyUp && event.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_MENU) {
-            actionApp = apps.find { it.packageName == lastApp }; restoreApp = lastApp
-            if (actionApp == null) showSettings = true
-            true
+            if (lastApp != null) {
+                false 
+            } else {
+                showSettings = true
+                true
+            }
         } else false
     }) {
         val density = LocalDensity.current
@@ -340,7 +341,6 @@ fun LauncherScreen() {
         ) {
             LauncherWallpaper(visualSettings, Modifier.fillMaxSize())
             
-            // ---- Barra lateral Sólida ----
             Box(
                 Modifier.offset(x0 + d(50), y0 + d(160))
                     .size(d(80), d(400))
@@ -378,7 +378,7 @@ fun LauncherScreen() {
                                     1 -> dialog = "search"
                                     2 -> { section = Section.FAVORITES; search = ""; focusEpoch++ }
                                     3 -> dialog = "categories"
-                                    4 -> { dialog = null; actionApp = null; showSettings = true }
+                                    4 -> { dialog = null; showSettings = true }
                                 }
                             }, contentAlignment = Alignment.Center) {
                             Icon(icon, null, tint = if (focused || active) (if (isDarkTheme) Color.White else Color.Black) else sideBarIconColor, modifier = Modifier.size(d(28)))
@@ -386,7 +386,6 @@ fun LauncherScreen() {
                     }
                 }
             }
-            // ---- Panel de saludo ----
             SettingsGlassPanel(Modifier.offset(x0 + d(160), y0 + d(42)).size(d(640), d(104)), radius = df(visualSettings.cornerDp)) {
                 Column(Modifier.padding(horizontal = d(28), vertical = d(20)), verticalArrangement = Arrangement.spacedBy(d(7))) {
                     val greeting = when (LocalTime.now().hour) { in 5..11 -> "Buenos días"; in 12..19 -> "Buenas tardes"; else -> "Buenas noches" }
@@ -394,7 +393,6 @@ fun LauncherScreen() {
                     Text(subtitle, fontSize = (15 * scale).sp, color = textOnGlassSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            // ---- Reloj ----
             LauncherClock(
                 scale = scale,
                 primary = textOnGlass,
@@ -404,7 +402,6 @@ fun LauncherScreen() {
                     .padding(end = d(34), top = d(42))
                     .width(d(240))
             )
-            // ---- Continuar viendo ----
             val watchLayout = visualSettings.watchLayout
             val watchCardW = if (watchLayout == WatchLayout.HORIZONTAL) 360f else 180f
             val watchCardH = if (watchLayout == WatchLayout.HORIZONTAL) visualSettings.watchHeightDp else 280f
@@ -478,10 +475,11 @@ fun LauncherScreen() {
                 SettingsGlassPanel(
                     Modifier.offset(x0 + d(170), y0 + df(cardLayout.watchTop + 8f))
                         .size(d(1078), df(watchCardH))
-                        .focusRequester(emptyWatchFocus) // <-- AQUI ASIGNAMOS EL FOCO
+                        .focusRequester(emptyWatchFocus)
                         .focusable()
                         .clickable {
                             try {
+                                // Intentar abrir la pantalla de selección de launcher
                                 context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                                 notify("Selecciona Liquid Glass TV como Inicio")
                             } catch (e: Exception) {
@@ -501,7 +499,6 @@ fun LauncherScreen() {
                     }
                 }
             }
-            // ---- Filas de apps ----
             val title = when {
                 search.isNotBlank() -> "Apps · $search"
                 section == Section.FAVORITES -> "Apps · Favoritos"
@@ -520,13 +517,15 @@ fun LauncherScreen() {
             ) {
                 itemsIndexed(displayed, key = { _, app -> app.packageName }) { index, app ->
                     AppCard(
-                        app, app.packageName in favorites, scale,
-                        Modifier.size(df(visualSettings.appHeightDp * 16f / 9f), df(visualSettings.appHeightDp + 22f))
+                        app = app,
+                        pinned = app.packageName in favorites,
+                        currentFavorites = favorites,
+                        scale = scale,
+                        modifier = Modifier.size(df(visualSettings.appHeightDp * 16f / 9f), df(visualSettings.appHeightDp + 22f))
                             .focusRequester(appFocus.getValue(app.packageName))
                             .focusProperties {
                                 if (index == 0) left = dockFocus[0]
                                 if (index == displayed.lastIndex) right = FocusRequester.Cancel
-                                // Si hay contenido, va al WatchFocus. Si no hay, va a la tarjeta vacía.
                                 up = if (watching.isNotEmpty()) watchFocus.getOrNull(min(index, watchFocus.lastIndex)) ?: dockFocus[0] else emptyWatchFocus
                                 down = FocusRequester.Cancel
                             }
@@ -552,7 +551,8 @@ fun LauncherScreen() {
                             restoreApp = app.packageName
                             if (!openApp(context, app)) notify("No se pudo abrir ${app.label}.")
                         },
-                        onActions = { restoreApp = app.packageName; actionApp = app }
+                        onUpdateFavorites = { persistFavorites(it) },
+                        onOpenSettings = { showSettings = true }
                     )
                 }
             }
@@ -581,90 +581,7 @@ fun LauncherScreen() {
             confirmButton = { TvDialogButton("Juegos", initial = true) { section = Section.GAMES; search = ""; dismissDialog() } },
             dismissButton = { TvDialogButton("Todas las apps") { section = Section.HOME; search = ""; dismissDialog() } })
     }
-    
-    // --- NUEVO MENÚ CONTEXTUAL FLOTANTE (Pequeño y elegante) ---
-    actionApp?.let { app ->
-        val pinned = app.packageName in favorites
-        val currentIndex = favorites.indexOf(app.packageName)
-        
-        Dialog(onDismissRequest = { dismissDialog() }) {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = if (visualSettings.theme == LauncherTheme.DARK) Color(0xFF2A2A35) else Color.White,
-                modifier = Modifier.width(320.dp) // Ancho fijo pequeño
-            ) {
-                Column(Modifier.padding(16.dp)) {
-                    Text(
-                        app.label,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = if (visualSettings.theme == LauncherTheme.DARK) Color.White else Color.Black,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    
-                    ContextMenuItem("Fijar / Quitar de favoritos", Icons.Rounded.Star, initial = true) {
-                        persistFavorites(if (pinned) favorites - app.packageName else favorites + app.packageName); dismissDialog()
-                    }
-                    
-                    if (pinned) {
-                        ContextMenuItem("Mover a la izquierda", Icons.Rounded.ArrowBack, enabled = currentIndex > 0) {
-                            persistFavorites(moveFavorite(favorites, app.packageName, -1)); dismissDialog()
-                        }
-                        ContextMenuItem("Mover a la derecha", Icons.Rounded.ArrowForward, enabled = currentIndex in 0 until favorites.lastIndex) {
-                            persistFavorites(moveFavorite(favorites, app.packageName, 1)); dismissDialog()
-                        }
-                    } else {
-                         ContextMenuItem("Añadir a favoritos para mover", Icons.Rounded.Info) {
-                             // Explicación simple
-                             Toast.makeText(context, "Primero fíjalo en favoritos para poder moverlo", Toast.LENGTH_SHORT).show()
-                         }
-                    }
-
-                    ContextMenuItem("Apariencia e íconos", Icons.Rounded.Palette) { dismissDialog(); showSettings = true }
-                    ContextMenuItem("Información de la app", Icons.Rounded.Info) {
-                        runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.packageName}"))) }
-                        dismissDialog()
-                    }
-                }
-            }
-        }
-    }
 }
-
-@Composable
-private fun ContextMenuItem(
-    label: String, 
-    icon: ImageVector, 
-    initial: Boolean = false,
-    enabled: Boolean = true, 
-    onClick: () -> Unit
-) {
-    var focused by remember { mutableStateOf(false) }
-    val requester = remember { FocusRequester() }
-    LaunchedEffect(Unit) { if (initial) requester.requestFocus() }
-    
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .focusRequester(requester)
-            .onFocusChanged { focused = it.isFocused }
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (focused) Color(0xFF4CAF50).copy(alpha = 0.3f) else Color.Transparent)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Icon(icon, null, tint = if (enabled) Color.LightGray else Color.Gray, modifier = Modifier.size(20.dp))
-        Text(
-            label, 
-            color = if (enabled) Color.White else Color.Gray,
-            style = MaterialTheme.typography.bodyMedium
-        )
-    }
-}
-// --------------------------------------------------------------------------
 
 @Composable
 private fun LauncherAppCover(
@@ -744,14 +661,18 @@ private fun drawableToImageBitmap(drawable: android.graphics.drawable.Drawable):
 private fun AppCard(
     app: TvApp,
     pinned: Boolean,
+    currentFavorites: List<String>,
     scale: Float,
     modifier: Modifier,
     onFocused: () -> Unit,
     onOpen: () -> Unit,
-    onActions: () -> Unit
+    onUpdateFavorites: (List<String>) -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
+    var showMenu by remember { mutableStateOf(false) }
     val s = LocalLauncherVisualSettings.current
+    val context = LocalContext.current
     val sceneScale = LocalGlassScene.current.scale
     val focusScale by animateFloatAsState(if (focused) 1.035f else 1f,
         animationSpec = tween(if (s.animations) 140 else 0), label = "appFocus")
@@ -761,66 +682,124 @@ private fun AppCard(
     val labelColor = if (s.theme == LauncherTheme.DARK) Color.White else Color(0xFF1B2430)
     val borderColor = if (focused) s.accent.color else labelColor.copy(alpha = .18f)
 
-    Column(
-        modifier
-            .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocused() }
-            .semantics {
-                contentDescription = "${app.label}${if (pinned) ", favorita" else ""}"
-                role = Role.Button
-            }
-            .combinedClickable(
-                onClick = onOpen,
-                onLongClick = onActions,
-                onLongClickLabel = "Opciones de aplicación"
-            )
-            .onPreviewKeyEvent { event ->
-                // Soporte para abrir opciones con el botón de Menú del control
-                if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_MENU) {
-                    onActions()
-                    true
-                } else false
-            },
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(
-            Modifier.weight(1f).fillMaxWidth()
-                .graphicsLayer { scaleX = focusScale; scaleY = focusScale }
-                .clip(cardShape)
-                .then(
-                    if (borderWidthDp > 0.dp) Modifier.border(borderWidthDp, borderColor, cardShape)
-                    else Modifier
-                ),
-            contentAlignment = Alignment.Center
+    Box {
+        Column(
+            modifier
+                .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocused() }
+                .semantics {
+                    contentDescription = "${app.label}${if (pinned) ", favorita" else ""}"
+                    role = Role.Button
+                }
+                .combinedClickable(
+                    onClick = onOpen,
+                    onLongClick = { showMenu = true },
+                    onLongClickLabel = "Opciones de aplicación"
+                )
+                .onPreviewKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_MENU) {
+                        showMenu = true
+                        true
+                    } else false
+                },
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            LauncherAppCover(
-                packageName = app.packageName,
-                fallbackIcon = app.icon,
-                customIcon = s.customIcons[app.packageName],
-                modifier = Modifier.fillMaxSize()
-            )
-            if (pinned) Icon(
-                Icons.Rounded.Star, null, tint = s.accent.color,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding((6 * sceneScale).dp)
-                    .size((14 * sceneScale).dp)
-            )
-        }
-        Box(
-            Modifier.fillMaxWidth().height(labelHeight),
-            contentAlignment = Alignment.Center
-        ) {
-            if (focused) {
-                Text(
-                    app.label,
-                    color = labelColor,
-                    fontSize = (12 * sceneScale).sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = (4 * sceneScale).dp)
+            Box(
+                Modifier.weight(1f).fillMaxWidth()
+                    .graphicsLayer { scaleX = focusScale; scaleY = focusScale }
+                    .clip(cardShape)
+                    .then(
+                        if (borderWidthDp > 0.dp) Modifier.border(borderWidthDp, borderColor, cardShape)
+                        else Modifier
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                LauncherAppCover(
+                    packageName = app.packageName,
+                    fallbackIcon = app.icon,
+                    customIcon = s.customIcons[app.packageName],
+                    modifier = Modifier.fillMaxSize()
+                )
+                if (pinned) Icon(
+                    Icons.Rounded.Star, null, tint = s.accent.color,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding((6 * sceneScale).dp)
+                        .size((14 * sceneScale).dp)
                 )
             }
+            Box(
+                Modifier.fillMaxWidth().height(labelHeight),
+                contentAlignment = Alignment.Center
+            ) {
+                if (focused) {
+                    Text(
+                        app.label,
+                        color = labelColor,
+                        fontSize = (12 * sceneScale).sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = (4 * sceneScale).dp)
+                    )
+                }
+            }
+        }
+
+        // --- MENÚ CONTEXTUAL FLOTANTE (DropdownMenu) ---
+        DropdownMenu(
+            expanded = showMenu,
+            onDismissRequest = { showMenu = false },
+            modifier = Modifier
+                .background(if (s.theme == LauncherTheme.DARK) Color(0xFF2A2A35) else Color.White)
+                .border(1.dp, if (s.theme == LauncherTheme.DARK) Color.White.copy(alpha = 0.1f) else Color.Black.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(12.dp))
+        ) {
+            val textColor = if (s.theme == LauncherTheme.DARK) Color.White else Color.Black
+            
+            DropdownMenuItem(
+                text = { Text(if (pinned) "Quitar de favoritos" else "Fijar en favoritos", color = textColor) },
+                onClick = {
+                    onUpdateFavorites(if (pinned) currentFavorites - app.packageName else currentFavorites + app.packageName)
+                    showMenu = false
+                },
+                leadingIcon = { Icon(Icons.Rounded.Star, null, tint = s.accent.color) }
+            )
+            
+            DropdownMenuItem(
+                text = { Text("Mover a la izquierda ←", color = textColor) },
+                onClick = {
+                    val target = if (pinned) currentFavorites else currentFavorites + app.packageName
+                    onUpdateFavorites(moveFavorite(target, app.packageName, -1))
+                    showMenu = false
+                },
+                leadingIcon = { Icon(Icons.Rounded.ArrowBack, null, tint = s.accent.color) }
+            )
+            
+            DropdownMenuItem(
+                text = { Text("Mover a la derecha →", color = textColor) },
+                onClick = {
+                    val target = if (pinned) currentFavorites else currentFavorites + app.packageName
+                    onUpdateFavorites(moveFavorite(target, app.packageName, 1))
+                    showMenu = false
+                },
+                leadingIcon = { Icon(Icons.Rounded.ArrowForward, null, tint = s.accent.color) }
+            )
+
+            Divider(color = if (s.theme == LauncherTheme.DARK) Color.Gray.copy(alpha = 0.3f) else Color.LightGray)
+
+            DropdownMenuItem(
+                text = { Text("Apariencia e íconos", color = textColor) },
+                onClick = { showMenu = false; onOpenSettings() },
+                leadingIcon = { Icon(Icons.Rounded.Palette, null, tint = textColor) }
+            )
+            DropdownMenuItem(
+                text = { Text("Información de la app", color = textColor) },
+                onClick = {
+                    runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.packageName}"))) }
+                    showMenu = false
+                },
+                leadingIcon = { Icon(Icons.Rounded.Info, null, tint = textColor) }
+            )
         }
     }
 }
