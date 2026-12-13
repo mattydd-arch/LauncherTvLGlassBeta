@@ -39,12 +39,10 @@ data class GlassScene(
 )
 val LocalGlassScene = staticCompositionLocalOf { GlassScene(null, 1280, 720, 1f) }
 
-/** Color principal para texto sobre cristal según el tema. */
 @Composable
 fun onGlassPrimary(dark: Boolean): Color =
     if (dark) Color.White else Color(0xFF1B2430)
 
-/** Color secundario para texto sobre cristal según el tema. */
 @Composable
 fun onGlassSecondary(dark: Boolean): Color =
     if (dark) Muted else Color(0xFF536070)
@@ -140,13 +138,10 @@ fun LauncherClock(
 }
 
 /**
- * Cristal temático:
- *  - Tema DARK  -> superficie azul/negra translúcida con brillo blanco (aspecto original).
- *  - Tema LIGHT -> superficie blanca/clara translúcida con degradado vertical suave y
- *                  sombra sutil en la parte inferior para dar profundidad.
- *  - API 31+    -> RenderEffect BlurEffect real.
- *  - API 30-    -> se simula el desenfoque con capas de degradados (highlight + glow + shadow)
- *                  y aviso de compatibilidad (respeta transparencia/oscurecimiento y acento).
+ * Cristal Sólido (Optimizado para Android 11):
+ * - En lugar de usar gradientes que se ven raros, usamos un fondo casi sólido.
+ * - Bordes finos y definidos para dar efecto de relieve.
+ * - Mantiene la compatibilidad con el desenfoque nativo en Android 12+.
  */
 @Composable
 fun GlassPanel(modifier: Modifier = Modifier, radius: Dp = 28.dp, focused: Boolean = false,
@@ -165,73 +160,51 @@ fun GlassPanel(modifier: Modifier = Modifier, radius: Dp = 28.dp, focused: Boole
             origin = IntOffset(p.x.roundToInt(), p.y.roundToInt())
         }
         .clip(shape)) {
-        Layout(content = {
-            val backgroundModifier = Modifier.fillMaxSize().graphicsLayer {
-                if (Build.VERSION.SDK_INT >= 31 && settings.blurDp > 0f) {
+        
+        // 1. Fondo Desenfocado (Solo si la TV lo soporta de forma nativa)
+        if (supportsBlur) {
+            Layout(content = {
+                val backgroundModifier = Modifier.fillMaxSize().graphicsLayer {
                     val blur = with(density) { (settings.blurDp * scene.scale).dp.toPx() }
                     renderEffect = BlurEffect(blur, blur, TileMode.Clamp)
-                } else renderEffect = null
-            }
-            val background = scene.background
-            if (background != null) background(backgroundModifier)
-            else LauncherWallpaper(settings, backgroundModifier)
-        }, modifier = Modifier.matchParentSize()) { measurables, constraints ->
-            val wallpaper = measurables.single().measure(Constraints.fixed(
-                scene.widthPx.coerceAtLeast(1), scene.heightPx.coerceAtLeast(1)))
-            layout(constraints.maxWidth, constraints.maxHeight) {
-                wallpaper.place(scene.origin.x - origin.x, scene.origin.y - origin.y)
+                }
+                val background = scene.background
+                if (background != null) background(backgroundModifier)
+                else LauncherWallpaper(settings, backgroundModifier)
+            }, modifier = Modifier.matchParentSize()) { measurables, constraints ->
+                val wallpaper = measurables.single().measure(Constraints.fixed(
+                    scene.widthPx.coerceAtLeast(1), scene.heightPx.coerceAtLeast(1)))
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    wallpaper.place(scene.origin.x - origin.x, scene.origin.y - origin.y)
+                }
             }
         }
 
-        val opacity = 1f - settings.transparency.coerceIn(0f, 1f)
+        // 2. Capa de color sólido (Rellena el fondo para que no dependa del desenfoque)
+        val opacity = if (supportsBlur) (1f - settings.transparency).coerceIn(0.3f, 0.9f) 
+                      else (1f - settings.transparency).coerceIn(0.85f, 1f) // Sólido si es API < 31
+        
         if (isDark) {
-            // --- Cristal oscuro (comportamiento original) ---
-            Box(Modifier.matchParentSize().background(Color(0xFF09121E).copy(alpha = opacity)))
-            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
-                Color.White.copy(alpha = (opacity * if (focused) .24f else .14f).coerceIn(0f, 1f)),
-                Color.White.copy(alpha = (opacity * .02f).coerceIn(0f, 1f))
-            ))))
-            if (!supportsBlur) {
-                // Simulación de profundidad para API < 31: brillo superior + sombra inferior.
-                Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
-                    Color.White.copy(alpha = (opacity * .06f).coerceIn(0f, 1f)),
-                    Color.Transparent,
-                    Color.Black.copy(alpha = (opacity * .12f).coerceIn(0f, 1f))
-                ))))
-            }
+            Box(Modifier.matchParentSize().background(Color(0xFF12141A).copy(alpha = opacity)))
         } else {
-            // --- Cristal claro / blanco translúcido con profundidad ---
-            Box(Modifier.matchParentSize().background(
-                Color(0xFFEAF2FA).copy(alpha = (opacity * .78f).coerceIn(0f, 1f))))
-            // Highlight superior (reflejo de luz)
-            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
-                Color.White.copy(alpha = (opacity * if (focused) .55f else .42f).coerceIn(0f, 1f)),
-                Color.White.copy(alpha = (opacity * .18f).coerceIn(0f, 1f)),
-                Color.Transparent
-            ))))
-            // Sombra inferior sutil para dar "grosor" al cristal
-            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
-                Color.Transparent,
-                Color(0xFF7E93A8).copy(alpha = (opacity * .06f).coerceIn(0f, 1f)),
-                Color(0xFF5D7288).copy(alpha = (opacity * .16f).coerceIn(0f, 1f))
-            ))))
-            if (!supportsBlur) {
-                // Bloom difuso adicional para simular el "frosted" sin RenderEffect.
-                Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
-                    Color.White.copy(alpha = (opacity * .10f).coerceIn(0f, 1f)),
-                    Color.Transparent,
-                    Color(0xFF889DB2).copy(alpha = (opacity * .06f).coerceIn(0f, 1f))
-                ))))
-            }
+            Box(Modifier.matchParentSize().background(Color(0xFFF0F4F8).copy(alpha = opacity)))
         }
+
+        // 3. Brillo superior sutil (Le da el toque de "cristal" sin ser un gradiente gigante)
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
+            Color.White.copy(alpha = if (focused) 0.15f else 0.05f),
+            Color.Transparent
+        ))))
+
+        // 4. Contenido de la tarjeta
         content()
-        // Borde: acento al enfocar; fino en reposo con el color de acento tenue.
-        val borderColorInactive = if (isDark) Color.White.copy(alpha = .38f)
-        else Color.White.copy(alpha = .72f)
+
+        // 5. Borde (Se ilumina al enfocar)
+        val borderColorInactive = if (isDark) Color.White.copy(alpha = .15f) else Color.White.copy(alpha = .5f)
         val border = (if (focused) maxOf(2f, settings.borderDp) else settings.borderDp) * scene.scale
-        if (border > 0f) Box(Modifier.matchParentSize().border(border.dp,
-            Brush.linearGradient(listOf(
-                if (focused) settings.accent.color else borderColorInactive,
-                if (focused) settings.accent.color.copy(alpha = .80f) else settings.accent.color.copy(alpha = .18f))), shape))
+        if (border > 0f) {
+            Box(Modifier.matchParentSize().border(border.dp,
+                if (focused) settings.accent.color else borderColorInactive, shape))
+        }
     }
 }
