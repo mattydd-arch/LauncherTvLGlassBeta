@@ -4,6 +4,7 @@
 )
 package dev.liquidglass.tv
 
+import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -35,7 +36,6 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -396,14 +396,12 @@ fun LauncherSettingsScreen(
     val scope = rememberCoroutineScope()
     var resetConfirmation by rememberSaveable { mutableStateOf(false) }
     var selectedCategory by rememberSaveable { mutableStateOf(SettingsCategory.APPEARANCE) }
-    var selectedPackage by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingIconPackage by rememberSaveable { mutableStateOf<String?>(null) }
     var status by rememberSaveable { mutableStateOf("No se ha comprobado") }
     var checking by remember { mutableStateOf(false) }
     var availableUrl by rememberSaveable { mutableStateOf<String?>(null) }
     
     val orderedApps = remember(apps) { apps.sortedBy { it.label.lowercase(Locale.ROOT) } }
-    val selectedApp = orderedApps.firstOrNull { it.packageName == selectedPackage }
     val firstFocus = remember { FocusRequester() }
 
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
@@ -540,7 +538,7 @@ fun LauncherSettingsScreen(
                         Spacer(Modifier.height(12.dp))
                         Box(Modifier.fillMaxWidth().weight(0.45f)) { 
                             LauncherLivePreview(
-                                settings, selectedApp, orderedApps,
+                                settings, null, orderedApps,
                                 Modifier.fillMaxSize(),
                                 originalWallpaper
                             )
@@ -616,13 +614,10 @@ fun LauncherSettingsScreen(
                                             Icons.Rounded.Edit, "Asignar ícono personalizado",
                                             "Primero selecciona la app desde el launcher."
                                         ) {
-                                            if (selectedApp == null) {
+                                            if (orderedApps.isEmpty()) {
                                                 toast("Ve al inicio, mantén OK en una app y entra a 'Apariencia e íconos'.")
                                             } else {
-                                                pendingIconPackage = selectedApp.packageName
-                                                runCatching { iconPicker.launch(arrayOf("image/*")) }.onFailure {
-                                                    pendingIconPackage = null; toast("No hay selector de archivos.")
-                                                }
+                                                toast("Ve al inicio, mantén OK en una app y entra a 'Apariencia e íconos'.")
                                             }
                                         }
                                     }
@@ -638,8 +633,27 @@ fun LauncherSettingsScreen(
                                 }
                                 SettingsCategory.SYSTEM -> {
                                     SettingsGroup("Sistema, launcher y actualizaciones") {
-                                        SettingsAction(Icons.Rounded.Home, "Cambiar launcher", "Abre ajustes del sistema") {
-                                            runCatching { context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }.onFailure { toast("No soportado") }
+                                        // BOTÓN DE FORZAR LAUNCHER (RoleManager API 29+)
+                                        SettingsAction(Icons.Rounded.Home, "Forzar Launcher Predeterminado", "Abre el menú nativo de Android para seleccionar el Inicio") {
+                                            try {
+                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                                    val roleManager = context.getSystemService(Context.ROLE_SERVICE) as RoleManager
+                                                    if (roleManager.isRoleAvailable(RoleManager.ROLE_HOME)) {
+                                                        val intent = roleManager.createRequestRoleIntent(RoleManager.ROLE_HOME)
+                                                        context.startActivity(intent)
+                                                    } else {
+                                                        context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
+                                                    }
+                                                } else {
+                                                    context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
+                                                }
+                                            } catch (e: Exception) {
+                                                try {
+                                                    context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
+                                                } catch (e2: Exception) {
+                                                    toast("Tu TV no permite abrir esta pantalla automáticamente. Ve a Ajustes > Aplicaciones > Inicio.")
+                                                }
+                                            }
                                         }
                                         SettingsAction(Icons.Rounded.Settings, "Ajustes de la aplicación", "Abre los ajustes de Android") {
                                             runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))) }
@@ -782,7 +796,6 @@ private fun BarStepSetting(
                     else -> false
                 } else false
             }
-            // SOPORTE TÁCTIL: Permite tocar y arrastrar la barra
             .pointerInput(min, max) {
                 detectTapGestures { offset ->
                     val newProgress = (offset.x / trackWidthPx).coerceIn(0f, 1f)
