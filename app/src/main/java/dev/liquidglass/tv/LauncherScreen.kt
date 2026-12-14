@@ -180,7 +180,8 @@ private fun loadPreviewPrograms(context: Context): Pair<List<LauncherWatchItem>,
             val intentI = c.getColumnIndex(TvContract.PreviewPrograms.COLUMN_INTENT_URI)
             while (c.moveToNext()) {
                 val title = c.getString(titleI)?.takeIf { it.isNotBlank() } ?: continue
-                val intent = if (intentI >= 0) c.getString(intentI)?.takeIf { it.isNotBlank() } else null ?: continue
+                // CORREGIDO AQUÍ: Paréntesis alrededor del if antes de ?: continue
+                val intent = (if (intentI >= 0) c.getString(intentI)?.takeIf { it.isNotBlank() } else null) ?: continue
                 val poster = if (posterI >= 0) c.getString(posterI)?.takeIf { it.isNotBlank() } else null
                 val thumb = if (thumbI >= 0) c.getString(thumbI)?.takeIf { it.isNotBlank() } else null
                 val desc = if (descI >= 0) c.getString(descI).orEmpty() else ""
@@ -254,7 +255,7 @@ fun LauncherScreen() {
     fun dismissDialog() { dialog = null; focusEpoch++ }
     fun persistFavorites(value: List<String>) { favorites = value; prefs.favorites = value }
 
-    // --- PERMISO DE CANALES EN PANTALLA (igual que Projectivy) ---
+    // --- PERMISO DE CANALES EN PANTALLA ---
     val tvPermission = "com.android.tv.permission.READ_TV_LISTINGS"
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -575,7 +576,7 @@ fun LauncherScreen() {
                 }
             }
 
-            // Catálogo / Recomendaciones (si está activado y hay datos)
+            // Catálogo / Recomendaciones
             var appsTopUsed = cardLayout.appsTop
             if (visualSettings.showCatalog && catalog.isNotEmpty()) {
                 val catalogTop = cardLayout.watchTop + (if (watchLayout == WatchLayout.VERTICAL) 280f else visualSettings.watchHeightDp) + 52f
