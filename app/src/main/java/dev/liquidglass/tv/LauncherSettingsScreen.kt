@@ -55,7 +55,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -63,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Size
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -82,10 +82,7 @@ enum class LauncherAccent(val title: String, val color: Color) {
     LAVENDER("Lavanda", Color(0xFFCEB9FF))
 }
 
-enum class LauncherTheme(val title: String) {
-    DARK("Oscuro (negro)"),
-    LIGHT("Claro (blanco)")
-}
+enum class LauncherTheme(val title: String) { DARK("Oscuro (negro)"), LIGHT("Claro (blanco)") }
 
 enum class LauncherBackground(val title: String) {
     ORIGINAL("Original del launcher"), FOREST("Bosque"), SUNSET("Atardecer"),
@@ -119,22 +116,15 @@ private fun loadLauncherTvBanner(context: Context, packageName: String): Any? {
     val pm = context.packageManager
     val leanback = runCatching { pm.getLeanbackLaunchIntentForPackage(packageName) }.getOrNull()
     val activityBanner = leanback?.let { intent ->
-        runCatching {
-            pm.resolveActivity(intent, 0)?.activityInfo?.loadBanner(pm)
-        }.getOrNull()
+        runCatching { pm.resolveActivity(intent, 0)?.activityInfo?.loadBanner(pm) }.getOrNull()
     }
     return activityBanner ?: runCatching { pm.getApplicationBanner(packageName) }.getOrNull()
 }
 
 @Composable
-internal fun LauncherAppCover(
-    packageName: String,
-    fallbackIcon: Any?,
-    customIcon: String?,
-    modifier: Modifier = Modifier
-) {
+internal fun LauncherAppCover(packageName: String, fallbackIcon: Any?, customIcon: String?, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val banner by produceState<Any?>(initialValue = null, key1 = context, key2 = packageName) {
+    val banner by produceState<Any?>(null, context, packageName) {
         value = withContext(Dispatchers.IO) { loadLauncherTvBanner(context, packageName) }
     }
     val artwork = banner ?: customIcon ?: fallbackIcon
@@ -149,19 +139,12 @@ internal fun LauncherAppCover(
 }
 
 enum class LauncherFont(val title: String) {
-    DEFAULT("Predeterminada del sistema"),
-    SANS_SERIF("Sans Serif"),
-    SERIF("Serif"),
-    MONOSPACE("Monoespaciada"),
-    CURSIVE("Cursiva"),
-    DISPLAY("Display (res/font/launcher_display)"),
+    DEFAULT("Predeterminada del sistema"), SANS_SERIF("Sans Serif"), SERIF("Serif"),
+    MONOSPACE("Monoespaciada"), CURSIVE("Cursiva"), DISPLAY("Display (res/font/launcher_display)"),
     IMPORTED("Importada del dispositivo")
 }
 
-enum class WatchLayout(val title: String) {
-    HORIZONTAL("Horizontal"),
-    VERTICAL("Vertical")
-}
+enum class WatchLayout(val title: String) { HORIZONTAL("Horizontal"), VERTICAL("Vertical") }
 
 fun LauncherFont.toFontFamily(importedPath: String?): FontFamily = when (this) {
     LauncherFont.DEFAULT -> FontFamily.Default
@@ -203,7 +186,6 @@ data class LauncherVisualSettings(
     val theme: LauncherTheme = LauncherTheme.DARK,
     val font: LauncherFont = LauncherFont.DEFAULT,
     val importedFontPath: String? = null,
-    
     val appHeightDp: Float = 65f,
     val appOffsetYDp: Float = 0f,
     val appSpacingDp: Float = 12f,
@@ -211,24 +193,21 @@ data class LauncherVisualSettings(
     val watchOffsetYDp: Float = 0f,
     val watchSpacingDp: Float = 12f,
     val watchLayout: WatchLayout = WatchLayout.HORIZONTAL,
-    val rowsGapDp: Float = 24f
+    val rowsGapDp: Float = 24f,
+    val showCatalog: Boolean = true
 )
 
 internal data class LauncherCardLayout(val watchTop: Float, val appsTop: Float)
 
 internal fun launcherCardLayout(s: LauncherVisualSettings): LauncherCardLayout {
-    val watchTop = 240f + s.watchOffsetYDp 
+    val watchTop = 240f + s.watchOffsetYDp
     val appsTop = 480f + s.appOffsetYDp
     return LauncherCardLayout(watchTop, appsTop)
 }
 
 data class LauncherSettingsApp(val packageName: String, val label: String, val icon: Any?)
 
-class LauncherSettingsStore(
-    context: Context,
-    legacyMobile: Boolean = false,
-    legacyWallpaper: String? = null
-) {
+class LauncherSettingsStore(context: Context, legacyMobile: Boolean = false, legacyWallpaper: String? = null) {
     private val preferences = context.applicationContext.getSharedPreferences("launcher_visual_settings", Context.MODE_PRIVATE)
     init {
         if (!preferences.contains("schema")) {
@@ -243,11 +222,7 @@ class LauncherSettingsStore(
     fun read(): LauncherVisualSettings {
         val icons = runCatching {
             val json = JSONObject(preferences.getString("icons", "{}") ?: "{}")
-            buildMap<String, String> {
-                json.keys().forEach { key ->
-                    json.optString(key).takeIf { it.isNotBlank() }?.let { put(key, it) }
-                }
-            }
+            buildMap<String, String> { json.keys().forEach { key -> json.optString(key).takeIf { it.isNotBlank() }?.let { put(key, it) } } }
         }.getOrDefault(emptyMap())
         return LauncherVisualSettings(
             accent = enum("accent", LauncherAccent.CYAN),
@@ -272,7 +247,8 @@ class LauncherSettingsStore(
             watchOffsetYDp = preferences.getFloat("watch_offset_y", 0f).coerceIn(-300f, 300f),
             watchSpacingDp = preferences.getFloat("watch_spacing", 12f).coerceIn(8f, 40f),
             watchLayout = enum("watch_layout", WatchLayout.HORIZONTAL),
-            rowsGapDp = preferences.getFloat("rows_gap", 24f).coerceIn(16f, 48f)
+            rowsGapDp = preferences.getFloat("rows_gap", 24f).coerceIn(16f, 48f),
+            showCatalog = preferences.getBoolean("show_catalog", true)
         )
     }
 
@@ -301,13 +277,12 @@ class LauncherSettingsStore(
             .putFloat("watch_spacing", s.watchSpacingDp.coerceIn(8f, 40f))
             .putString("watch_layout", s.watchLayout.name)
             .putFloat("rows_gap", s.rowsGapDp.coerceIn(16f, 48f))
+            .putBoolean("show_catalog", s.showCatalog)
             .apply()
     }
 
-    fun listen(listener: SharedPreferences.OnSharedPreferenceChangeListener) =
-        preferences.registerOnSharedPreferenceChangeListener(listener)
-    fun unlisten(listener: SharedPreferences.OnSharedPreferenceChangeListener) =
-        preferences.unregisterOnSharedPreferenceChangeListener(listener)
+    fun listen(listener: SharedPreferences.OnSharedPreferenceChangeListener) = preferences.registerOnSharedPreferenceChangeListener(listener)
+    fun unlisten(listener: SharedPreferences.OnSharedPreferenceChangeListener) = preferences.unregisterOnSharedPreferenceChangeListener(listener)
 }
 
 @Composable
@@ -325,21 +300,10 @@ fun rememberLauncherVisualSettings(store: LauncherSettingsStore): State<Launcher
 val LocalLauncherVisualSettings = staticCompositionLocalOf { LauncherVisualSettings() }
 
 @Composable
-fun SettingsGlassPanel(
-    modifier: Modifier = Modifier,
-    radius: Dp = (LocalLauncherVisualSettings.current.cornerDp * LocalGlassScene.current.scale).dp,
-    focused: Boolean = false,
-    content: @Composable BoxScope.() -> Unit
-) {
+fun SettingsGlassPanel(modifier: Modifier = Modifier, radius: Dp = (LocalLauncherVisualSettings.current.cornerDp * LocalGlassScene.current.scale).dp, focused: Boolean = false, content: @Composable BoxScope.() -> Unit) {
     val s = LocalLauncherVisualSettings.current
-    val focusScale by animateFloatAsState(
-        if (focused) 1.035f else 1f,
-        animationSpec = tween(if (s.animations) 140 else 0), label = "glassFocus"
-    )
-    GlassPanel(
-        modifier.graphicsLayer { scaleX = focusScale; scaleY = focusScale },
-        radius = radius, focused = focused, content = content
-    )
+    val focusScale by animateFloatAsState(if (focused) 1.035f else 1f, tween(if (s.animations) 140 else 0), label = "glassFocus")
+    GlassPanel(modifier.graphicsLayer { scaleX = focusScale; scaleY = focusScale }, radius = radius, focused = focused, content = content)
 }
 
 @Composable
@@ -354,41 +318,26 @@ fun SettingsWallpaper(settings: LauncherVisualSettings, modifier: Modifier = Mod
     }
     Box(modifier.background(Brush.linearGradient(colors))) {
         if (settings.background == LauncherBackground.CUSTOM && settings.wallpaperUri != null) {
-            AsyncImage(
-                ImageRequest.Builder(context).data(settings.wallpaperUri).size(1920, 1080).build(),
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
-            )
+            AsyncImage(ImageRequest.Builder(context).data(settings.wallpaperUri).size(1920, 1080).build(), null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         }
     }
 }
 
 private fun Typography.withFontFamily(fontFamily: FontFamily): Typography = Typography(
-    displayLarge = displayLarge.copy(fontFamily = fontFamily),
-    displayMedium = displayMedium.copy(fontFamily = fontFamily),
-    displaySmall = displaySmall.copy(fontFamily = fontFamily),
-    headlineLarge = headlineLarge.copy(fontFamily = fontFamily),
-    headlineMedium = headlineMedium.copy(fontFamily = fontFamily),
-    headlineSmall = headlineSmall.copy(fontFamily = fontFamily),
-    titleLarge = titleLarge.copy(fontFamily = fontFamily),
-    titleMedium = titleMedium.copy(fontFamily = fontFamily),
-    titleSmall = titleSmall.copy(fontFamily = fontFamily),
-    bodyLarge = bodyLarge.copy(fontFamily = fontFamily),
-    bodyMedium = bodyMedium.copy(fontFamily = fontFamily),
-    bodySmall = bodySmall.copy(fontFamily = fontFamily),
-    labelLarge = labelLarge.copy(fontFamily = fontFamily),
-    labelMedium = labelMedium.copy(fontFamily = fontFamily),
+    displayLarge = displayLarge.copy(fontFamily = fontFamily), displayMedium = displayMedium.copy(fontFamily = fontFamily),
+    displaySmall = displaySmall.copy(fontFamily = fontFamily), headlineLarge = headlineLarge.copy(fontFamily = fontFamily),
+    headlineMedium = headlineMedium.copy(fontFamily = fontFamily), headlineSmall = headlineSmall.copy(fontFamily = fontFamily),
+    titleLarge = titleLarge.copy(fontFamily = fontFamily), titleMedium = titleMedium.copy(fontFamily = fontFamily),
+    titleSmall = titleSmall.copy(fontFamily = fontFamily), bodyLarge = bodyLarge.copy(fontFamily = fontFamily),
+    bodyMedium = bodyMedium.copy(fontFamily = fontFamily), bodySmall = bodySmall.copy(fontFamily = fontFamily),
+    labelLarge = labelLarge.copy(fontFamily = fontFamily), labelMedium = labelMedium.copy(fontFamily = fontFamily),
     labelSmall = labelSmall.copy(fontFamily = fontFamily)
 )
 
 @Composable
 fun LauncherSettingsScreen(
-    store: LauncherSettingsStore,
-    apps: List<LauncherSettingsApp>,
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier,
-    updateManifestUrl: String? = null,
+    store: LauncherSettingsStore, apps: List<LauncherSettingsApp>, onBack: () -> Unit,
+    modifier: Modifier = Modifier, updateManifestUrl: String? = null,
     originalWallpaper: @Composable (Modifier) -> Unit = { Wallpaper(null, it) }
 ) {
     val context = LocalContext.current
@@ -400,7 +349,6 @@ fun LauncherSettingsScreen(
     var status by rememberSaveable { mutableStateOf("No se ha comprobado") }
     var checking by remember { mutableStateOf(false) }
     var availableUrl by rememberSaveable { mutableStateOf<String?>(null) }
-    
     val orderedApps = remember(apps) { apps.sortedBy { it.label.lowercase(Locale.ROOT) } }
     val firstFocus = remember { FocusRequester() }
 
@@ -409,88 +357,52 @@ fun LauncherSettingsScreen(
     fun releaseUnused(old: LauncherVisualSettings, new: LauncherVisualSettings) {
         val retained = new.customIcons.values.toSet() + listOfNotNull(new.wallpaperUri)
         (old.customIcons.values.toSet() + listOfNotNull(old.wallpaperUri)).minus(retained).forEach { value ->
-            runCatching {
-                context.contentResolver.releasePersistableUriPermission(
-                    Uri.parse(value), Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            }
+            runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(value), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         }
     }
-    fun save(value: LauncherVisualSettings) {
-        val old = store.read(); update(value); releaseUnused(old, value)
-    }
-    fun launchIntent(intent: Intent) {
-        runCatching { context.startActivity(intent) }
-            .onFailure { toast("No hay una aplicación compatible para abrir esta opción.") }
-    }
+    fun save(value: LauncherVisualSettings) { val old = store.read(); update(value); releaseUnused(old, value) }
+    fun launchIntent(intent: Intent) { runCatching { context.startActivity(intent) }.onFailure { toast("No hay app compatible.") } }
 
     val wallpaperPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                .onSuccess { save(store.read().copy(background = LauncherBackground.CUSTOM, wallpaperUri = uri.toString())) }
-                .onFailure { toast("No se pudo conservar el acceso a la imagen.") }
-        }
+        if (uri != null) runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            .onSuccess { save(store.read().copy(background = LauncherBackground.CUSTOM, wallpaperUri = uri.toString())) }
+            .onFailure { toast("No se pudo conservar acceso a la imagen.") }
     }
     val iconPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val pkg = pendingIconPackage
-        pendingIconPackage = null
+        val pkg = pendingIconPackage; pendingIconPackage = null
         if (uri != null && pkg != null) {
             runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                .onSuccess {
-                    val latest = store.read()
-                    save(latest.copy(customIcons = latest.customIcons + (pkg to uri.toString())))
-                }
-                .onFailure { toast("No se pudo conservar el acceso al ícono.") }
+                .onSuccess { val latest = store.read(); save(latest.copy(customIcons = latest.customIcons + (pkg to uri.toString()))) }
+                .onFailure { toast("No se pudo conservar acceso al ícono.") }
         }
     }
     val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            runCatching {
-                val displayName = queryDisplayName(context, uri) ?: ""
-                val lower = displayName.lowercase(Locale.ROOT)
-                if (!lower.endsWith(".ttf") && !lower.endsWith(".otf")) {
-                    toast("Formato no compatible: se requiere .ttf o .otf")
-                    return@runCatching
-                }
-                val ext = lower.substringAfterLast('.', "ttf")
-                val target = File(context.filesDir, "custom_launcher_font.$ext")
-                store.read().importedFontPath?.let { old -> runCatching { File(old).delete() } }
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    target.outputStream().use { output -> input.copyTo(output) }
-                }
-                if (!target.exists() || target.length() == 0L) {
-                    toast("La fuente no se pudo leer o está vacía.")
-                    return@runCatching
-                }
-                save(store.read().copy(font = LauncherFont.IMPORTED, importedFontPath = target.absolutePath))
-                toast("Fuente importada: $displayName")
-            }.onFailure { toast("No se pudo importar la fuente: ${it.message ?: "error desconocido"}") }
-        }
+        if (uri != null) runCatching {
+            val displayName = queryDisplayName(context, uri) ?: ""
+            val lower = displayName.lowercase(Locale.ROOT)
+            if (!lower.endsWith(".ttf") && !lower.endsWith(".otf")) { toast("Se requiere .ttf o .otf"); return@runCatching }
+            val ext = lower.substringAfterLast('.', "ttf")
+            val target = File(context.filesDir, "custom_launcher_font.$ext")
+            store.read().importedFontPath?.let { old -> runCatching { File(old).delete() } }
+            context.contentResolver.openInputStream(uri)?.use { input -> target.outputStream().use { output -> input.copyTo(output) } }
+            if (!target.exists() || target.length() == 0L) { toast("Fuente vacía"); return@runCatching }
+            save(store.read().copy(font = LauncherFont.IMPORTED, importedFontPath = target.absolutePath))
+            toast("Fuente importada: $displayName")
+        }.onFailure { toast("No se pudo importar la fuente.") }
     }
     val version = remember(context) { installedLauncherVersion(context) }
     BackHandler(onBack = onBack)
     LaunchedEffect(Unit) { firstFocus.requestFocus() }
-
-    val uiFontFamily = remember(settings.font, settings.importedFontPath) {
-        settings.font.toFontFamily(settings.importedFontPath)
-    }
+    val uiFontFamily = remember(settings.font, settings.importedFontPath) { settings.font.toFontFamily(settings.importedFontPath) }
 
     val scheme = if (settings.theme == LauncherTheme.DARK) {
-        darkColorScheme(
-            primary = settings.accent.color, secondary = settings.accent.color,
-            onPrimary = Color(0xFF14201D),
-            background = Color(0xFF101318), surface = Color(0xFF1A1F26),
-            onSurface = Color(0xFFE6E9EF), onSurfaceVariant = Color(0xFFBCC4CF),
-            outline = Color(0xFF46505E)
-        )
+        darkColorScheme(primary = settings.accent.color, secondary = settings.accent.color, onPrimary = Color(0xFF14201D),
+            background = Color(0xFF101318), surface = Color(0xFF1A1F26), onSurface = Color(0xFFE6E9EF),
+            onSurfaceVariant = Color(0xFFBCC4CF), outline = Color(0xFF46505E))
     } else {
-        lightColorScheme(
-            primary = settings.accent.color, secondary = settings.accent.color,
-            onPrimary = Color(0xFF14201D),
-            background = Color(0xFFF5F7FA), surface = Color(0xFFFFFFFF),
-            onSurface = Color(0xFF1A1F26), onSurfaceVariant = Color(0xFF4F5965),
-            outline = Color(0xFFBAC3CF)
-        )
+        lightColorScheme(primary = settings.accent.color, secondary = settings.accent.color, onPrimary = Color(0xFF14201D),
+            background = Color(0xFFF5F7FA), surface = Color(0xFFFFFFFF), onSurface = Color(0xFF1A1F26),
+            onSurfaceVariant = Color(0xFF4F5965), outline = Color(0xFFBAC3CF))
     }
     val typography = remember(uiFontFamily) { Typography().withFontFamily(uiFontFamily) }
 
@@ -498,33 +410,21 @@ fun LauncherSettingsScreen(
         CompositionLocalProvider(LocalLauncherVisualSettings provides settings) {
             Surface(modifier.fillMaxSize(), color = scheme.background) {
                 Row(Modifier.fillMaxSize()) {
-                    
                     Column(
-                        Modifier
-                            .width(260.dp) 
-                            .fillMaxHeight()
-                            .background(scheme.surface.copy(alpha = 0.5f)) 
-                            .padding(24.dp), 
+                        Modifier.width(260.dp).fillMaxHeight().background(scheme.surface.copy(alpha = 0.5f)).padding(24.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        SettingsAction(
-                            Icons.Rounded.ArrowBack, "Volver",
-                            "Guardado automático",
-                            Modifier.focusRequester(firstFocus), onClick = onBack
-                        )
+                        SettingsAction(Icons.Rounded.ArrowBack, "Volver", "Guardado automático", Modifier.focusRequester(firstFocus), onClick = onBack)
                         Spacer(Modifier.height(16.dp))
                         SettingsCategory.entries.forEach { category ->
                             val isSelected = selectedCategory == category
                             var focused by remember { mutableStateOf(false) }
                             Row(
-                                Modifier.fillMaxWidth()
-                                    .onFocusChanged { focused = it.isFocused }
+                                Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(if (isSelected) scheme.primary.copy(alpha = 0.2f) else if (focused) scheme.primary.copy(alpha = 0.1f) else Color.Transparent)
-                                    .clickable { selectedCategory = category }
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    .clickable { selectedCategory = category }.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Icon(category.icon, null, tint = if (isSelected) scheme.primary else scheme.onSurface, modifier = Modifier.size(20.dp))
                                 Text(category.title, color = if (isSelected) scheme.primary else scheme.onSurface, style = MaterialTheme.typography.bodyMedium)
@@ -533,27 +433,17 @@ fun LauncherSettingsScreen(
                     }
 
                     Column(Modifier.weight(1f).fillMaxHeight().padding(24.dp)) {
-                        
                         Text("Vista previa en vivo", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(12.dp))
-                        Box(Modifier.fillMaxWidth().weight(0.45f)) { 
-                            LauncherLivePreview(
-                                settings, null, orderedApps,
-                                Modifier.fillMaxSize(),
-                                originalWallpaper
-                            )
+                        Box(Modifier.fillMaxWidth().weight(0.45f)) {
+                            LauncherLivePreview(settings, orderedApps.firstOrNull(), orderedApps, Modifier.fillMaxSize(), originalWallpaper)
                         }
-                        
                         Spacer(Modifier.height(16.dp))
-
                         Column(Modifier.fillMaxWidth().weight(0.55f).verticalScroll(rememberScrollState())) {
                             when (selectedCategory) {
                                 SettingsCategory.APPEARANCE -> {
                                     SettingsGroup("Apariencia de la interfaz") {
-                                        SettingsAction(
-                                            Icons.Rounded.DarkMode, "Modo de interfaz",
-                                            if (settings.theme == LauncherTheme.DARK) "Oscuro" else "Claro"
-                                        ) { }
+                                        SettingsAction(Icons.Rounded.DarkMode, "Modo de interfaz", if (settings.theme == LauncherTheme.DARK) "Oscuro" else "Claro") { }
                                         ThemeCirclePicker(settings.theme) { update(settings.copy(theme = it)) }
                                         Spacer(Modifier.height(12.dp))
                                         AccentCirclePicker(settings.accent) { update(settings.copy(accent = it)) }
@@ -561,15 +451,13 @@ fun LauncherSettingsScreen(
                                         LauncherFont.entries.forEach { font ->
                                             val isSelected = settings.font == font
                                             val enabled = (font != LauncherFont.IMPORTED) || (settings.importedFontPath != null)
-                                            SettingsAction(
-                                                Icons.Rounded.TextFormat, font.title,
-                                                if (!enabled) "Sin fuente" else if (isSelected) "En uso" else "Elegir",
-                                                enabled = enabled,
+                                            SettingsAction(Icons.Rounded.TextFormat, font.title,
+                                                if (!enabled) "Sin fuente" else if (isSelected) "En uso" else "Elegir", enabled = enabled,
                                                 trailing = if (isSelected) { { Icon(Icons.Rounded.CheckCircle, null, tint = scheme.primary, modifier = Modifier.size(20.dp)) } } else null
                                             ) { update(settings.copy(font = font)) }
                                         }
                                         SettingsAction(Icons.Rounded.Upload, "Importar fuente .ttf/.otf", "Copia el archivo al launcher") {
-                                            runCatching { fontPicker.launch(arrayOf("*/*")) }.onFailure { toast("No hay selector de archivos") }
+                                            runCatching { fontPicker.launch(arrayOf("*/*")) }.onFailure { toast("No hay selector") }
                                         }
                                         if (settings.importedFontPath != null) {
                                             SettingsAction(Icons.Rounded.Delete, "Eliminar fuente importada", "Vuelve a la predeterminada") {
@@ -585,9 +473,7 @@ fun LauncherSettingsScreen(
                                         SettingsAction(Icons.Rounded.Image, "Elegir imagen propia", "Desde el dispositivo") {
                                             runCatching { wallpaperPicker.launch(arrayOf("image/*")) }.onFailure { toast("No hay selector") }
                                         }
-                                        if (settings.wallpaperUri != null) {
-                                            SettingsAction(Icons.Rounded.Image, "Usar imagen guardada", "Volver al último fondo") { update(settings.copy(background = LauncherBackground.CUSTOM)) }
-                                        }
+                                        if (settings.wallpaperUri != null) SettingsAction(Icons.Rounded.Image, "Usar imagen guardada", "Volver al último fondo") { update(settings.copy(background = LauncherBackground.CUSTOM)) }
                                         BarStepSetting(Icons.Rounded.Opacity, "Oscurecimiento inferior", "${(settings.bottomFade * 100).roundToInt()} %", settings.bottomFade, 0f, 1f, .05f) { update(settings.copy(bottomFade = it)) }
                                         BarStepSetting(Icons.Rounded.Opacity, "Desenfoque (Android 12+)", "${settings.blurDp.roundToInt()} dp", settings.blurDp, 0f, 40f, 2f) { update(settings.copy(blurDp = it)) }
                                         BarStepSetting(Icons.Rounded.Opacity, "Opacidad del Cristal", "${(settings.transparency * 100).toInt()} %", settings.transparency, 0f, 1f, .05f) { update(settings.copy(transparency = it)) }
@@ -603,28 +489,13 @@ fun LauncherSettingsScreen(
                                         BarStepSetting(Icons.Rounded.SwapHoriz, "Separación entre apps", "${settings.appSpacingDp.roundToInt()} dp", settings.appSpacingDp, 8f, 40f, 2f) { update(settings.copy(appSpacingDp = it)) }
                                         ToggleSetting(Icons.Rounded.Apps, "Incluir apps móviles", "Apps de celular en la TV", settings.includeMobile) { update(settings.copy(includeMobile = it)) }
                                         CycleSetting(Icons.Rounded.Category, "Forma de tarjetas", settings.iconShape.title, LauncherIconShape.entries.toList(), settings.iconShape) { update(settings.copy(iconShape = it)) }
-                                        
-                                        Spacer(Modifier.height(16.dp))
-                                        Divider(color = scheme.outline)
-                                        Spacer(Modifier.height(16.dp))
-
-                                        Text("Para mover las apps o cambiar su ícono, ve al inicio, mantén presionado OK sobre la app y elige la opción.", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 8.dp))
-                                        
-                                        SettingsAction(
-                                            Icons.Rounded.Edit, "Asignar ícono personalizado",
-                                            "Primero selecciona la app desde el launcher."
-                                        ) {
-                                            if (orderedApps.isEmpty()) {
-                                                toast("Ve al inicio, mantén OK en una app y entra a 'Apariencia e íconos'.")
-                                            } else {
-                                                toast("Ve al inicio, mantén OK en una app y entra a 'Apariencia e íconos'.")
-                                            }
-                                        }
+                                        Spacer(Modifier.height(16.dp)); Divider(color = scheme.outline); Spacer(Modifier.height(16.dp))
+                                        Text("Para mover apps o cambiar ícono, mantén OK o pulsa Menú sobre la app en el inicio.", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                                     }
                                 }
                                 SettingsCategory.WATCH -> {
-                                    SettingsGroup("Continuar Viendo") {
-                                        Text("Ajustes de la fila de Continuar Viendo.", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 8.dp))
+                                    SettingsGroup("Continuar Viendo y Catálogo") {
+                                        ToggleSetting(Icons.Rounded.Movie, "Mostrar catálogo y recomendaciones", "Lee PreviewPrograms de CloudStream/Netflix/TV", settings.showCatalog) { update(settings.copy(showCatalog = it)) }
                                         CycleSetting(Icons.Rounded.ViewAgenda, "Orientación", settings.watchLayout.title, WatchLayout.entries.toList(), settings.watchLayout) { update(settings.copy(watchLayout = it)) }
                                         BarStepSetting(Icons.Rounded.PlayCircle, "Tamaño de tarjetas", "${settings.watchHeightDp.roundToInt()} dp", settings.watchHeightDp, 70f, 150f, 2f) { update(settings.copy(watchHeightDp = it)) }
                                         BarStepSetting(Icons.Rounded.SwapVert, "Mover fila (Arriba/Abajo)", "${settings.watchOffsetYDp.roundToInt()} dp", settings.watchOffsetYDp, -300f, 300f, 5f) { update(settings.copy(watchOffsetYDp = it)) }
@@ -633,30 +504,32 @@ fun LauncherSettingsScreen(
                                 }
                                 SettingsCategory.SYSTEM -> {
                                     SettingsGroup("Sistema, launcher y actualizaciones") {
-                                        // BOTÓN DE FORZAR LAUNCHER (RoleManager API 29+)
-                                        SettingsAction(Icons.Rounded.Home, "Forzar Launcher Predeterminado", "Abre el menú nativo de Android para seleccionar el Inicio") {
-                                            try {
-                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                                    val roleManager = context.getSystemService(Context.ROLE_SERVICE) as RoleManager
-                                                    if (roleManager.isRoleAvailable(RoleManager.ROLE_HOME)) {
-                                                        val intent = roleManager.createRequestRoleIntent(RoleManager.ROLE_HOME)
+                                        SettingsAction(Icons.Rounded.Home, "Forzar Launcher Predeterminado", "Intenta abrir el selector de Inicio de Android TV") {
+                                            var opened = false
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                                runCatching {
+                                                    val rm = context.getSystemService(Context.ROLE_SERVICE) as? RoleManager
+                                                    if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_HOME)) {
+                                                        val intent = rm.createRequestRoleIntent(RoleManager.ROLE_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                                         context.startActivity(intent)
-                                                    } else {
-                                                        context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
+                                                        opened = true
                                                     }
-                                                } else {
-                                                    context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
-                                                }
-                                            } catch (e: Exception) {
-                                                try {
-                                                    context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
-                                                } catch (e2: Exception) {
-                                                    toast("Tu TV no permite abrir esta pantalla automáticamente. Ve a Ajustes > Aplicaciones > Inicio.")
                                                 }
                                             }
+                                            if (!opened) {
+                                                val intents = listOf(
+                                                    Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                                    Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                                    Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                )
+                                                for (i in intents) {
+                                                    if (runCatching { context.startActivity(i) }.isSuccess) { opened = true; break }
+                                                }
+                                            }
+                                            if (!opened) toast("Tu TV bloquea el acceso directo. Ve a Ajustes > Aplicaciones > Inicio.")
                                         }
                                         SettingsAction(Icons.Rounded.Settings, "Ajustes de la aplicación", "Abre los ajustes de Android") {
-                                            runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))) }
+                                            runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                                         }
                                         SettingsAction(Icons.Rounded.Restore, "Restablecer todo", "Borra apariencia e íconos personalizados") { resetConfirmation = true }
                                         Text("Versión: ${version.first} (${version.second})", Modifier.padding(12.dp), color = scheme.onSurface)
@@ -672,9 +545,7 @@ fun LauncherSettingsScreen(
                                                 }
                                             }
                                         }
-                                        availableUrl?.let { url ->
-                                            SettingsAction(Icons.Rounded.OpenInNew, "Abrir actualización", url) { launchIntent(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-                                        }
+                                        availableUrl?.let { url -> SettingsAction(Icons.Rounded.OpenInNew, "Abrir actualización", url) { launchIntent(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
                                         SettingsAction(Icons.Rounded.Shop, "Ver en Google Play", "Disponibilidad según tu app") {
                                             val market = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=${context.packageName}"))
                                             runCatching { context.startActivity(market) }.onFailure { launchIntent(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=${context.packageName}"))) }
@@ -690,7 +561,7 @@ fun LauncherSettingsScreen(
             if (resetConfirmation) AlertDialog(
                 onDismissRequest = { resetConfirmation = false },
                 title = { Text("¿Restablecer configuración?") },
-                text = { Text("Se borrarán los fondos e íconos. No se desinstalarán apps.") },
+                text = { Text("Se borrarán fondos e íconos personalizados. No se desinstalarán apps.") },
                 confirmButton = { Button(onClick = { save(LauncherVisualSettings()); resetConfirmation = false }) { Text("Restablecer") } },
                 dismissButton = { OutlinedButton(onClick = { resetConfirmation = false }) { Text("Cancelar") } }
             )
@@ -705,17 +576,13 @@ private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> 
             .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(16.dp)).padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Text(title, Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary)
+        Text(title, Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
         content()
     }
 }
 
 @Composable
-private fun SettingsAction(
-    icon: ImageVector, title: String, subtitle: String, modifier: Modifier = Modifier,
-    enabled: Boolean = true, trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit
-) {
+private fun SettingsAction(icon: ImageVector, title: String, subtitle: String, modifier: Modifier = Modifier, enabled: Boolean = true, trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(10.dp)
     val colors = MaterialTheme.colorScheme
@@ -724,30 +591,22 @@ private fun SettingsAction(
             .background(if (focused) colors.primary.copy(alpha = .16f) else Color.Transparent)
             .border(2.dp, if (focused) colors.primary else Color.Transparent, shape)
             .semantics { role = Role.Button; contentDescription = "$title. $subtitle" }
-            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp), 
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Icon(icon, null, tint = colors.primary.copy(alpha = if (enabled) 1f else .4f), modifier = Modifier.size(20.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurface.copy(alpha = if (enabled) 1f else .4f))
-            Text(subtitle, style = MaterialTheme.typography.labelMedium,
-                color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(title, style = MaterialTheme.typography.bodyMedium, color = colors.onSurface.copy(alpha = if (enabled) 1f else .4f))
+            Text(subtitle, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (trailing != null) trailing()
-        else Icon(Icons.Rounded.ChevronRight, null,
-            tint = colors.onSurfaceVariant.copy(alpha = if (enabled) 1f else .3f), modifier = Modifier.size(20.dp))
+        else Icon(Icons.Rounded.ChevronRight, null, tint = colors.onSurfaceVariant.copy(alpha = if (enabled) 1f else .3f), modifier = Modifier.size(20.dp))
     }
 }
 
 @Composable
-private fun SettingsControl(
-    icon: ImageVector, title: String, value: String,
-    onPrevious: () -> Unit, onNext: () -> Unit, enabled: Boolean = true
-) {
-    SettingsAction(
-        icon, title, "$value · ← / → para ajustar", enabled = enabled,
+private fun SettingsControl(icon: ImageVector, title: String, value: String, onPrevious: () -> Unit, onNext: () -> Unit, enabled: Boolean = true) {
+    SettingsAction(icon, title, "$value · ← / → para ajustar", enabled = enabled,
         modifier = Modifier.onPreviewKeyEvent { event ->
             if (enabled && event.type == KeyEventType.KeyDown) when (event.key) {
                 Key.DirectionLeft -> { onPrevious(); true }
@@ -761,32 +620,22 @@ private fun SettingsControl(
 }
 
 @Composable
-private fun <T> CycleSetting(
-    icon: ImageVector, title: String, value: String,
-    options: List<T>, selected: T, onChange: (T) -> Unit
-) {
-    SettingsControl(
-        icon, title, value,
+private fun <T> CycleSetting(icon: ImageVector, title: String, value: String, options: List<T>, selected: T, onChange: (T) -> Unit) {
+    SettingsControl(icon, title, value,
         onPrevious = { onChange(options[Math.floorMod(options.indexOf(selected) - 1, options.size)]) },
         onNext = { onChange(options[(options.indexOf(selected) + 1) % options.size]) }
     )
 }
 
 @Composable
-private fun BarStepSetting(
-    icon: ImageVector, title: String, valueLabel: String,
-    value: Float, min: Float, max: Float, step: Float,
-    onChange: (Float) -> Unit
-) {
+private fun BarStepSetting(icon: ImageVector, title: String, valueLabel: String, value: Float, min: Float, max: Float, step: Float, onChange: (Float) -> Unit) {
     var focused by remember { mutableStateOf(false) }
     var trackWidthPx by remember { mutableStateOf(1f) }
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(10.dp)
     val progress = ((value - min) / (max - min)).coerceIn(0f, 1f)
-    
     Column(
-        Modifier.fillMaxWidth().focusable().onFocusChanged { focused = it.isFocused }
-            .clip(shape)
+        Modifier.fillMaxWidth().focusable().onFocusChanged { focused = it.isFocused }.clip(shape)
             .background(if (focused) colors.primary.copy(alpha = .16f) else Color.Transparent)
             .border(2.dp, if (focused) colors.primary else Color.Transparent, shape)
             .onPreviewKeyEvent { event ->
@@ -796,18 +645,8 @@ private fun BarStepSetting(
                     else -> false
                 } else false
             }
-            .pointerInput(min, max) {
-                detectTapGestures { offset ->
-                    val newProgress = (offset.x / trackWidthPx).coerceIn(0f, 1f)
-                    onChange((min + (max - min) * newProgress))
-                }
-            }
-            .pointerInput(min, max) {
-                detectDragGestures { change, _ ->
-                    val newProgress = (change.position.x / trackWidthPx).coerceIn(0f, 1f)
-                    onChange((min + (max - min) * newProgress))
-                }
-            }
+            .pointerInput(min, max) { detectTapGestures { offset -> onChange(min + (max - min) * (offset.x / trackWidthPx).coerceIn(0f, 1f)) } }
+            .pointerInput(min, max) { detectDragGestures { change, _ -> onChange(min + (max - min) * (change.position.x / trackWidthPx).coerceIn(0f, 1f)) } }
             .semantics { role = Role.Button; contentDescription = "$title. $valueLabel" }
             .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
@@ -819,18 +658,12 @@ private fun BarStepSetting(
             }
         }
         Spacer(Modifier.height(8.dp))
-        BoxWithConstraints(Modifier.fillMaxWidth().height(16.dp).onGloballyPositioned { 
-            trackWidthPx = it.size.width.toFloat() 
-        }) { 
+        BoxWithConstraints(Modifier.fillMaxWidth().height(16.dp).onGloballyPositioned { trackWidthPx = it.size.width.toFloat() }) {
             val trackWidth = maxWidth
             val markerX = (trackWidth - 6.dp) * progress
-            Box(Modifier.align(Alignment.CenterStart).fillMaxWidth().height(4.dp).clip(CircleShape)
-                .background(colors.onSurfaceVariant.copy(alpha = .25f)))
-            Box(Modifier.align(Alignment.CenterStart).width(trackWidth * progress).height(4.dp).clip(CircleShape)
-                .background(colors.primary))
-            Box(Modifier.align(Alignment.CenterStart).offset(x = markerX)
-                .size(width = 6.dp, height = 16.dp).clip(CircleShape)
-                .background(if (focused) colors.primary else colors.onSurface))
+            Box(Modifier.align(Alignment.CenterStart).fillMaxWidth().height(4.dp).clip(CircleShape).background(colors.onSurfaceVariant.copy(alpha = .25f)))
+            Box(Modifier.align(Alignment.CenterStart).width(trackWidth * progress).height(4.dp).clip(CircleShape).background(colors.primary))
+            Box(Modifier.align(Alignment.CenterStart).offset(x = markerX).size(width = 6.dp, height = 16.dp).clip(CircleShape).background(if (focused) colors.primary else colors.onSurface))
         }
     }
 }
@@ -839,11 +672,7 @@ private fun BarStepSetting(
 private fun AccentCirclePicker(selected: LauncherAccent, onChange: (LauncherAccent) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Row(
-            Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(Icons.Rounded.Palette, null, tint = colors.primary, modifier = Modifier.size(20.dp))
             Column(Modifier.weight(1f)) {
                 Text("Color de acento", style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
@@ -851,9 +680,7 @@ private fun AccentCirclePicker(selected: LauncherAccent, onChange: (LauncherAcce
             }
         }
         Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            LauncherAccent.entries.forEach { accent ->
-                AccentCircle(accent, accent == selected, onChange)
-            }
+            LauncherAccent.entries.forEach { accent -> AccentCircle(accent, accent == selected, onChange) }
         }
     }
 }
@@ -862,22 +689,9 @@ private fun AccentCirclePicker(selected: LauncherAccent, onChange: (LauncherAcce
 private fun AccentCircle(accent: LauncherAccent, selected: Boolean, onClick: (LauncherAccent) -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
-    Box(
-        Modifier.size(44.dp).onFocusChanged { focused = it.isFocused }
-            .clickable { onClick(accent) }
-            .semantics { role = Role.Button; contentDescription = accent.title },
-        contentAlignment = Alignment.Center
-    ) {
-        val size = when { focused -> 40.dp; selected -> 36.dp; else -> 32.dp } 
-        Box(
-            Modifier.size(size).clip(CircleShape).background(accent.color)
-                .border(
-                    width = when { focused -> 3.dp; selected -> 2.dp; else -> 0.dp },
-                    color = when { focused -> colors.primary; selected -> Color.White; else -> Color.Transparent },
-                    shape = CircleShape
-                ),
-            contentAlignment = Alignment.Center
-        ) {
+    Box(Modifier.size(44.dp).onFocusChanged { focused = it.isFocused }.clickable { onClick(accent) }.semantics { role = Role.Button; contentDescription = accent.title }, contentAlignment = Alignment.Center) {
+        val size = when { focused -> 40.dp; selected -> 36.dp; else -> 32.dp }
+        Box(Modifier.size(size).clip(CircleShape).background(accent.color).border(when { focused -> 3.dp; selected -> 2.dp; else -> 0.dp }, when { focused -> colors.primary; selected -> Color.White; else -> Color.Transparent }, CircleShape), contentAlignment = Alignment.Center) {
             if (selected) Icon(Icons.Rounded.Check, null, tint = Color(0xFF14201D), modifier = Modifier.size(18.dp))
         }
     }
@@ -885,13 +699,8 @@ private fun AccentCircle(accent: LauncherAccent, selected: Boolean, onClick: (La
 
 @Composable
 private fun ThemeCirclePicker(selected: LauncherTheme, onChange: (LauncherTheme) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        LauncherTheme.entries.forEach { theme ->
-            ThemeCircle(theme, theme == selected, onChange)
-        }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        LauncherTheme.entries.forEach { theme -> ThemeCircle(theme, theme == selected, onChange) }
     }
 }
 
@@ -901,210 +710,89 @@ private fun ThemeCircle(theme: LauncherTheme, selected: Boolean, onClick: (Launc
     val colors = MaterialTheme.colorScheme
     val fill = if (theme == LauncherTheme.DARK) Color(0xFF101318) else Color(0xFFF5F7FA)
     val checkTint = if (theme == LauncherTheme.DARK) Color.White else Color(0xFF14201D)
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.width(84.dp).onFocusChanged { focused = it.isFocused }
-            .clickable { onClick(theme) }.padding(4.dp)
-            .semantics { role = Role.Button; contentDescription = theme.title }
-    ) {
-        Box(
-            Modifier.size(48.dp).clip(CircleShape).background(fill) 
-                .border(
-                    width = when { focused -> 3.dp; selected -> 3.dp; else -> 1.dp },
-                    color = when { focused -> colors.primary; selected -> colors.primary; else -> colors.outline.copy(alpha = .6f) },
-                    shape = CircleShape
-                ),
-            contentAlignment = Alignment.Center
-        ) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(84.dp).onFocusChanged { focused = it.isFocused }.clickable { onClick(theme) }.padding(4.dp).semantics { role = Role.Button; contentDescription = theme.title }) {
+        Box(Modifier.size(48.dp).clip(CircleShape).background(fill).border(when { focused -> 3.dp; selected -> 3.dp; else -> 1.dp }, when { focused -> colors.primary; selected -> colors.primary; else -> colors.outline.copy(alpha = .6f) }, CircleShape), contentAlignment = Alignment.Center) {
             if (selected) Icon(Icons.Rounded.Check, null, tint = checkTint, modifier = Modifier.size(20.dp))
         }
         Spacer(Modifier.height(4.dp))
-        Text(
-            theme.title, style = MaterialTheme.typography.labelSmall,
-            color = if (selected) colors.primary else colors.onSurfaceVariant,
-            maxLines = 1, overflow = TextOverflow.Ellipsis
-        )
+        Text(theme.title, style = MaterialTheme.typography.labelSmall, color = if (selected) colors.primary else colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
-private fun ToggleSetting(
-    icon: ImageVector, title: String, subtitle: String,
-    checked: Boolean, onChange: (Boolean) -> Unit
-) {
-    SettingsAction(
-        icon, title, "$subtitle · ${if (checked) "Activado" else "Desactivado"}",
-        trailing = { Switch(checked = checked, onCheckedChange = null, modifier = Modifier.scale(0.8f)) }, 
-        onClick = { onChange(!checked) }
-    )
+private fun ToggleSetting(icon: ImageVector, title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    SettingsAction(icon, title, "$subtitle · ${if (checked) "Activado" else "Desactivado"}",
+        trailing = { Switch(checked = checked, onCheckedChange = null, modifier = Modifier.scale(0.8f)) },
+        onClick = { onChange(!checked) })
 }
 
 @Composable
-private fun LauncherLivePreview(
-    s: LauncherVisualSettings,
-    selected: LauncherSettingsApp?,
-    apps: List<LauncherSettingsApp>,
-    modifier: Modifier,
-    originalWallpaper: @Composable (Modifier) -> Unit
-) {
+private fun LauncherLivePreview(s: LauncherVisualSettings, selected: LauncherSettingsApp?, apps: List<LauncherSettingsApp>, modifier: Modifier, originalWallpaper: @Composable (Modifier) -> Unit) {
     val density = LocalDensity.current
     var origin by remember { mutableStateOf(IntOffset.Zero) }
-    BoxWithConstraints(
-        modifier.clip(RoundedCornerShape(12.dp))
-            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
-            .background(Color.Black)
-    ) {
+    BoxWithConstraints(modifier.clip(RoundedCornerShape(12.dp)).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp)).background(Color.Black)) {
         val scale = min(maxWidth.value / 1280f, maxHeight.value / 720f)
         fun d(value: Float) = (value * scale).dp
-        val sceneWidth = d(1280f)
-        val sceneHeight = d(720f)
+        val sceneWidth = d(1280f); val sceneHeight = d(720f)
         val background: @Composable (Modifier) -> Unit = { m -> LauncherWallpaper(s, m, originalWallpaper) }
-        val scene = GlassScene(
-            s.wallpaperUri.takeIf { s.background == LauncherBackground.CUSTOM },
-            with(density) { sceneWidth.roundToPx() },
-            with(density) { sceneHeight.roundToPx() },
-            scale, origin = origin, background = background
-        )
+        val scene = GlassScene(s.wallpaperUri.takeIf { s.background == LauncherBackground.CUSTOM }, with(density) { sceneWidth.roundToPx() }, with(density) { sceneHeight.roundToPx() }, scale, origin = origin, background = background)
         val geometry = launcherCardLayout(s)
-        val previewFont = remember(s.font, s.importedFontPath) {
-            s.font.toFontFamily(s.importedFontPath)
-        }
+        val previewFont = remember(s.font, s.importedFontPath) { s.font.toFontFamily(s.importedFontPath) }
         val isDark = s.theme == LauncherTheme.DARK
         val textOnGlass = if (isDark) Color.White else Color(0xFF1B2430)
         val textOnGlassSecondary = if (isDark) Muted else Color(0xFF536070)
-        val watchLayout = s.watchLayout
 
-        Box(Modifier.align(Alignment.Center).size(sceneWidth, sceneHeight)
-            .clip(RoundedCornerShape(d(12f)))
-            .onGloballyPositioned {
-                val p = it.positionInRoot(); origin = IntOffset(p.x.roundToInt(), p.y.roundToInt())
-            }) {
-            CompositionLocalProvider(
-                LocalGlassScene provides scene,
-                LocalLauncherVisualSettings provides s,
-                androidx.compose.material3.LocalTextStyle provides
-                    androidx.compose.material3.LocalTextStyle.current.copy(fontFamily = previewFont)
-            ) {
+        Box(Modifier.align(Alignment.Center).size(sceneWidth, sceneHeight).clip(RoundedCornerShape(d(12f))).onGloballyPositioned { val p = it.positionInRoot(); origin = IntOffset(p.x.roundToInt(), p.y.roundToInt()) }) {
+            CompositionLocalProvider(LocalGlassScene provides scene, LocalLauncherVisualSettings provides s, androidx.compose.material3.LocalTextStyle provides androidx.compose.material3.LocalTextStyle.current.copy(fontFamily = previewFont)) {
                 background(Modifier.fillMaxSize())
-                
                 val sideBarBg = if (isDark) Color(0xFF1E1E24) else Color(0xFFE2E2E5)
-                Box(
-                    Modifier.offset(d(50f), d(160f)).size(d(80f), d(400f))
-                        .clip(RoundedCornerShape(d(40f))).background(sideBarBg)
-                ) {
+                Box(Modifier.offset(d(50f), d(160f)).size(d(80f), d(400f)).clip(RoundedCornerShape(d(40f))).background(sideBarBg)) {
                     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceEvenly, horizontalAlignment = Alignment.CenterHorizontally) {
-                        listOf(Icons.Rounded.Home, Icons.Rounded.Star, Icons.Rounded.Settings).forEach { icon ->
-                            Icon(icon, null, tint = textOnGlass.copy(alpha = 0.7f), modifier = Modifier.size(d(26f)))
-                        }
+                        listOf(Icons.Rounded.Home, Icons.Rounded.Star, Icons.Rounded.Settings).forEach { icon -> Icon(icon, null, tint = textOnGlass.copy(alpha = 0.7f), modifier = Modifier.size(d(26f))) }
                     }
                 }
-                
                 SettingsGlassPanel(Modifier.offset(d(160f), d(42f)).size(d(640f), d(104f))) {
                     Column(Modifier.padding(d(20f))) {
                         Text("Tu Android TV", fontSize = (28f * scale).sp, color = textOnGlass)
                         Text("Vista previa del launcher", fontSize = (15f * scale).sp, color = textOnGlassSecondary)
                     }
                 }
-                LauncherClock(
-                    scale = scale,
-                    primary = textOnGlass,
-                    secondary = textOnGlassSecondary,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(end = d(34f), top = d(42f))
-                        .width(d(240f))
-                )
-                Text("Continuar viendo", Modifier.offset(d(160f), d(geometry.watchTop - 40f)),
-                    color = textOnGlass, fontSize = (22f * scale).sp)
-                val watchCardW = if (watchLayout == WatchLayout.HORIZONTAL) 360f else 180f
-                val watchCardH = if (watchLayout == WatchLayout.HORIZONTAL) s.watchHeightDp else 280f
-                Row(
-                    Modifier.offset(d(170f), d(geometry.watchTop + 8f)),
-                    horizontalArrangement = Arrangement.spacedBy(d(s.watchSpacingDp))
-                ) {
+                LauncherClock(scale = scale, primary = textOnGlass, secondary = textOnGlassSecondary, modifier = Modifier.align(Alignment.TopEnd).padding(end = d(34f), top = d(42f)).width(d(240f)))
+                Text("Continuar viendo", Modifier.offset(d(160f), d(geometry.watchTop - 40f)), color = textOnGlass, fontSize = (22f * scale).sp)
+                val watchCardW = if (s.watchLayout == WatchLayout.HORIZONTAL) 360f else 180f
+                val watchCardH = if (s.watchLayout == WatchLayout.HORIZONTAL) s.watchHeightDp else 280f
+                Row(Modifier.offset(d(170f), d(geometry.watchTop + 8f)), horizontalArrangement = Arrangement.spacedBy(d(s.watchSpacingDp))) {
                     repeat(2) { index ->
                         SettingsGlassPanel(Modifier.size(d(watchCardW), d(watchCardH)), focused = index == 0) {
-                            if (watchLayout == WatchLayout.HORIZONTAL) {
-                                Row(Modifier.fillMaxSize().padding(d(10f)),
-                                    horizontalArrangement = Arrangement.spacedBy(d(12f))) {
-                                    Box(Modifier.width(d(120f)).fillMaxHeight()
-                                        .clip(RoundedCornerShape(d(10f)))
-                                        .background(s.accent.color.copy(alpha = .35f)),
-                                        contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Rounded.PlayCircle, null, tint = Color.White,
-                                            modifier = Modifier.size(d(30f)))
-                                    }
-                                    Column(Modifier.weight(1f).fillMaxHeight(),
-                                        verticalArrangement = Arrangement.SpaceBetween) {
-                                        Column {
-                                            Text("Tu serie", color = textOnGlass, fontSize = (15f * scale).sp, maxLines = 1)
-                                            Text("Episodio de ejemplo", color = textOnGlassSecondary, fontSize = (11f * scale).sp, maxLines = 1)
-                                        }
-                                        LinearProgressIndicator(progress = { .55f }, color = s.accent.color,
-                                            modifier = Modifier.fillMaxWidth().height(d(3f)))
-                                    }
+                            Row(Modifier.fillMaxSize().padding(d(10f)), horizontalArrangement = Arrangement.spacedBy(d(12f))) {
+                                Box(Modifier.width(d(120f)).fillMaxHeight().clip(RoundedCornerShape(d(10f))).background(s.accent.color.copy(alpha = .35f)), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.PlayCircle, null, tint = Color.White, modifier = Modifier.size(d(30f)))
                                 }
-                            } else {
-                                Column(Modifier.fillMaxSize().padding(d(8f)),
-                                    verticalArrangement = Arrangement.spacedBy(d(4f))) {
-                                    Box(Modifier.fillMaxWidth().weight(1f)
-                                        .clip(RoundedCornerShape(d(10f)))
-                                        .background(s.accent.color.copy(alpha = .35f)),
-                                        contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Rounded.PlayCircle, null, tint = Color.White,
-                                            modifier = Modifier.size(d(38f)))
+                                Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
+                                    Column {
+                                        Text("Tu serie", color = textOnGlass, fontSize = (15f * scale).sp, maxLines = 1)
+                                        Text("Episodio", color = textOnGlassSecondary, fontSize = (11f * scale).sp, maxLines = 1)
                                     }
-                                    Text("Tu serie", color = textOnGlass, fontSize = (12f * scale).sp, maxLines = 1)
-                                    Text("Capítulo 1", color = textOnGlassSecondary, fontSize = (9f * scale).sp, maxLines = 1)
-                                    LinearProgressIndicator(progress = { .55f }, color = s.accent.color,
-                                        modifier = Modifier.fillMaxWidth().height(d(3f)))
+                                    LinearProgressIndicator(progress = { .55f }, color = s.accent.color, modifier = Modifier.fillMaxWidth().height(d(3f)))
                                 }
                             }
                         }
                     }
                 }
-                Text("Apps", Modifier.offset(d(160f), d(geometry.appsTop - 40f)),
-                    color = textOnGlass, fontSize = (22f * scale).sp)
+                Text("Apps", Modifier.offset(d(160f), d(geometry.appsTop - 40f)), color = textOnGlass, fontSize = (22f * scale).sp)
                 val samples = (listOfNotNull(selected) + apps).distinctBy { it.packageName }.take(8)
                 val cardShape = launcherAppCardShape(s, scale)
-                val labelHeight = (22 * scale).dp
-                Row(
-                    Modifier.offset(d(170f), d(geometry.appsTop + 8f)),
-                    horizontalArrangement = Arrangement.spacedBy(d(s.appSpacingDp))
-                ) {
+                Row(Modifier.offset(d(170f), d(geometry.appsTop + 8f)), horizontalArrangement = Arrangement.spacedBy(d(s.appSpacingDp))) {
                     repeat(if (samples.isEmpty()) 8 else samples.size) { index ->
                         val app = samples.getOrNull(index)
                         val isFocused = index == 0
-                        Column(Modifier.size(d(s.appHeightDp * 16f / 9f), d(s.appHeightDp + 22f)),
-                            horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(
-                                Modifier.weight(1f).fillMaxWidth().clip(cardShape)
-                                    .then(
-                                        if (isFocused || s.borderDp > 0f) Modifier.border(
-                                            (if (isFocused) max(2f, s.borderDp) else s.borderDp).times(scale).dp,
-                                            if (isFocused) s.accent.color else Color.White.copy(alpha = .18f),
-                                            cardShape
-                                        ) else Modifier
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (app == null) Icon(Icons.Rounded.Apps, null, tint = s.accent.color,
-                                    modifier = Modifier.size(d(40f)))
-                                else LauncherAppCover(
-                                    packageName = app.packageName,
-                                    fallbackIcon = app.icon,
-                                    customIcon = s.customIcons[app.packageName],
-                                    modifier = Modifier.fillMaxSize()
-                                )
+                        Column(Modifier.size(d(s.appHeightDp * 16f / 9f), d(s.appHeightDp + 22f)), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(Modifier.weight(1f).fillMaxWidth().clip(cardShape).then(if (isFocused || s.borderDp > 0f) Modifier.border((if (isFocused) max(2f, s.borderDp) else s.borderDp).times(scale).dp, if (isFocused) s.accent.color else Color.White.copy(alpha = .18f), cardShape) else Modifier), contentAlignment = Alignment.Center) {
+                                if (app == null) Icon(Icons.Rounded.Apps, null, tint = s.accent.color, modifier = Modifier.size(d(40f)))
+                                else LauncherAppCover(app.packageName, app.icon, s.customIcons[app.packageName], Modifier.fillMaxSize())
                             }
-                            Box(Modifier.fillMaxWidth().height(labelHeight), contentAlignment = Alignment.Center) {
-                                if (isFocused) Text(
-                                    app?.label ?: "Aplicación",
-                                    color = textOnGlass,
-                                    fontSize = (12f * scale).sp,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = d(4f))
-                                )
+                            Box(Modifier.fillMaxWidth().height((22 * scale).dp), contentAlignment = Alignment.Center) {
+                                if (isFocused) Text(app?.label ?: "App", color = textOnGlass, fontSize = (12f * scale).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -1124,8 +812,7 @@ private fun queryDisplayName(context: Context, uri: Uri): String? = runCatching 
 @Suppress("DEPRECATION")
 private fun installedLauncherVersion(context: Context): Pair<String, Long> {
     val info = context.packageManager.getPackageInfo(context.packageName, 0)
-    return (info.versionName ?: "Sin nombre") to
-        if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+    return (info.versionName ?: "Sin nombre") to (if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong())
 }
 
 private fun fetchLauncherUpdate(manifestUrl: String, installedCode: Long): Pair<String, String?> {
@@ -1137,22 +824,14 @@ private fun fetchLauncherUpdate(manifestUrl: String, installedCode: Long): Pair<
         connection.instanceFollowRedirects = false
         require(connection.responseCode == 200)
         val bytes = connection.inputStream.use { input ->
-            val output = java.io.ByteArrayOutputStream()
-            val buffer = ByteArray(4096)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                require(output.size() + count <= 65536)
-                output.write(buffer, 0, count)
-            }
+            val output = java.io.ByteArrayOutputStream(); val buffer = ByteArray(4096)
+            while (true) { val count = input.read(buffer); if (count < 0) break; require(output.size() + count <= 65536); output.write(buffer, 0, count) }
             output.toByteArray()
         }
         val json = JSONObject(String(bytes, Charsets.UTF_8))
-        val remoteCode = json.getLong("versionCode")
-        require(remoteCode > 0)
-        if (remoteCode <= installedCode) return "Estás al día según el servidor configurado." to null
-        val destination = json.getString("url")
-        require(URL(destination).protocol == "https")
+        val remoteCode = json.getLong("versionCode"); require(remoteCode > 0)
+        if (remoteCode <= installedCode) return "Estás al día." to null
+        val destination = json.getString("url"); require(URL(destination).protocol == "https")
         return "Disponible: ${json.optString("versionName", remoteCode.toString())}" to destination
     } finally { connection.disconnect() }
 }
