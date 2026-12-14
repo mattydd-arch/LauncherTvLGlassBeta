@@ -4,10 +4,11 @@
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
-    <!-- Permiso original de Android TV para leer Continuar viendo y Canales / Catálogo -->
+    <!-- Permisos para leer Continuar viendo y canales de TV -->
     <uses-permission android:name="com.android.tv.permission.READ_TV_LISTINGS" />
     <uses-permission android:name="com.android.providers.tv.permission.READ_EPG_DATA" />
 
+    <!-- Visibilidad Android 11 para enlaces de apps como CloudStream / Netflix -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -16,6 +17,10 @@
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW" />
@@ -52,16 +57,5 @@
             </intent-filter>
             
         </activity>
-
-        <!-- Servicio real para que funcione Permisos especiales > Notificación / Reproducir ahora -->
-        <service
-            android:name=".TvNotificationListenerService"
-            android:label="Liquid Glass TV"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
-            </intent-filter>
-        </service>
     </application>
 </manifest>
