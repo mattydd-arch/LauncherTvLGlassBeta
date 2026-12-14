@@ -4,8 +4,10 @@
 )
 package dev.liquidglass.tv
 
+import android.app.Activity
 import android.app.role.RoleManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
@@ -62,6 +64,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
@@ -300,6 +305,15 @@ fun rememberLauncherVisualSettings(store: LauncherSettingsStore): State<Launcher
 
 val LocalLauncherVisualSettings = staticCompositionLocalOf { LauncherVisualSettings() }
 
+private fun Context.findActivity(): Activity? {
+    var ctx: Context = this
+    while (ctx is ContextWrapper) {
+        if (ctx is Activity) return ctx
+        ctx = ctx.baseContext
+    }
+    return null
+}
+
 @Composable
 fun SettingsGlassPanel(modifier: Modifier = Modifier, radius: Dp = (LocalLauncherVisualSettings.current.cornerDp * LocalGlassScene.current.scale).dp, focused: Boolean = false, content: @Composable BoxScope.() -> Unit) {
     val s = LocalLauncherVisualSettings.current
@@ -342,6 +356,7 @@ fun LauncherSettingsScreen(
     originalWallpaper: @Composable (Modifier) -> Unit = { Wallpaper(null, it) }
 ) {
     val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val settings by rememberLauncherVisualSettings(store)
     val scope = rememberCoroutineScope()
     var resetConfirmation by rememberSaveable { mutableStateOf(false) }
@@ -360,9 +375,42 @@ fun LauncherSettingsScreen(
                 ContextCompat.checkSelfPermission(context, tvPermission) == PackageManager.PERMISSION_GRANTED
         )
     }
+
+    fun refreshTvPerm() {
+        hasTvPerm = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+            ContextCompat.checkSelfPermission(context, tvPermission) == PackageManager.PERMISSION_GRANTED
+    }
+
+    // Refresca el estado real cada vez que la pantalla vuelve a primer plano
+    // (por ejemplo, tras conceder el permiso en Ajustes de Android TV).
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refreshTvPerm()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(Unit) { refreshTvPerm() }
+
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        hasTvPerm = granted
-        Toast.makeText(context, if (granted) "Permiso de canales concedido" else "Permiso denegado", Toast.LENGTH_SHORT).show()
+        refreshTvPerm()
+        if (granted) {
+            Toast.makeText(context, "Permiso de canales concedido", Toast.LENGTH_SHORT).show()
+        } else {
+            val activity = context.findActivity()
+            val canAskAgain = activity?.shouldShowRequestPermissionRationale(tvPermission) ?: false
+            if (!canAskAgain) {
+                Toast.makeText(context, "Permiso denegado. Abriendo Ajustes de la App para activarlo manualmente.", Toast.LENGTH_LONG).show()
+                runCatching {
+                    context.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+            } else {
+                Toast.makeText(context, "Permiso denegado. Puedes volver a intentarlo.", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
@@ -508,17 +556,24 @@ fun LauncherSettingsScreen(
                                 }
                                 SettingsCategory.WATCH -> {
                                     SettingsGroup("Continuar Viendo y Catálogo") {
-                                        // BOTONES DE PERMISO ESTILO PROJECTIVY
                                         SettingsAction(
                                             Icons.Rounded.Lock,
                                             "Permiso de Canales de TV",
-                                            if (hasTvPerm) "Concedido (OK)" else "Pulsa para activar el cuadro de Permitir / No permitir"
+                                            if (hasTvPerm) "Concedido (OK)" else "Pulsa para solicitar o abrir Ajustes de la App"
                                         ) {
                                             if (hasTvPerm) {
                                                 toast("Permiso ya concedido")
                                             } else {
                                                 runCatching { permLauncher.launch(tvPermission) }
-                                                    .onFailure { toast("No se pudo abrir el cuadro. Actívalo en Ajustes de la App.") }
+                                                    .onFailure {
+                                                        toast("No se pudo lanzar el cuadro. Abriendo Ajustes de la App.")
+                                                        runCatching {
+                                                            context.startActivity(
+                                                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                            )
+                                                        }
+                                                    }
                                             }
                                         }
                                         SettingsAction(
