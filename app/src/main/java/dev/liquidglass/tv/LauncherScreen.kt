@@ -20,6 +20,8 @@ import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
@@ -58,6 +60,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Size
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -88,17 +91,8 @@ private fun watchNextIntent(uri: String): Intent? = runCatching {
     }
 }.getOrNull()
 
-private fun canOpenWatchNext(context: Context, uri: String): Boolean {
-    val intent = watchNextIntent(uri) ?: return false
-    return runCatching {
-        val activity = context.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo
-        activity != null && activity.enabled &&
-            (activity.exported || activity.packageName == context.packageName)
-    }.getOrDefault(false)
-}
-
 private fun launchWatchNext(context: Context, uri: String): Boolean {
-    val intent = watchNextIntent(uri) ?: return false
+    val intent = watchNextIntent(uri) ?: Intent(Intent.ACTION_VIEW, Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     return runCatching { context.startActivity(intent) }.isSuccess
 }
 
@@ -127,33 +121,33 @@ private fun loadWatchNext(context: Context): Pair<List<LauncherWatchItem>, Map<S
         )?.use { c ->
             val idI = c.getColumnIndexOrThrow(TvContract.WatchNextPrograms._ID)
             val titleI = c.getColumnIndexOrThrow(TvContract.WatchNextPrograms.COLUMN_TITLE)
-            val descI = c.getColumnIndexOrThrow(TvContract.WatchNextPrograms.COLUMN_SHORT_DESCRIPTION)
-            val posterI = c.getColumnIndexOrThrow(TvContract.WatchNextPrograms.COLUMN_POSTER_ART_URI)
-            val thumbI = c.getColumnIndexOrThrow(TvContract.WatchNextPrograms.COLUMN_THUMBNAIL_URI)
-            val posI = c.getColumnIndexOrThrow(TvContract.WatchNextPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS)
-            val durI = c.getColumnIndexOrThrow(TvContract.WatchNextPrograms.COLUMN_DURATION_MILLIS)
+            val descI = c.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_SHORT_DESCRIPTION)
+            val posterI = c.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_POSTER_ART_URI)
+            val thumbI = c.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_THUMBNAIL_URI)
+            val posI = c.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS)
+            val durI = c.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_DURATION_MILLIS)
             val intentI = c.getColumnIndexOrThrow(TvContract.WatchNextPrograms.COLUMN_INTENT_URI)
-            val browsableI = c.getColumnIndexOrThrow(TvContract.WatchNextPrograms.COLUMN_BROWSABLE)
+            val browsableI = c.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_BROWSABLE)
             while (c.moveToNext()) {
-                if (!c.isNull(browsableI) && c.getInt(browsableI) == 0) continue
+                if (browsableI >= 0 && !c.isNull(browsableI) && c.getInt(browsableI) == 0) continue
                 val title = c.getString(titleI)?.takeIf { it.isNotBlank() } ?: continue
                 val intent = c.getString(intentI)?.takeIf { it.isNotBlank() } ?: continue
-                if (!canOpenWatchNext(context, intent)) continue
-                val poster = c.getString(posterI)?.takeIf { it.isNotBlank() }
-                val thumb = c.getString(thumbI)?.takeIf { it.isNotBlank() }
-                val pos = c.getLong(posI).coerceAtLeast(0L)
-                val dur = c.getLong(durI)
+                val poster = if (posterI >= 0) c.getString(posterI)?.takeIf { it.isNotBlank() } else null
+                val thumb = if (thumbI >= 0) c.getString(thumbI)?.takeIf { it.isNotBlank() } else null
+                val pos = if (posI >= 0) c.getLong(posI).coerceAtLeast(0L) else 0L
+                val dur = if (durI >= 0) c.getLong(durI) else 0L
+                val desc = if (descI >= 0) c.getString(descI).orEmpty() else ""
                 val key = "wn_${c.getLong(idI)}"
                 items.add(LauncherWatchItem(
-                    id = key, title = title, subtitle = c.getString(descI).orEmpty(),
-                    platform = "Watch Next",
+                    id = key, title = title, subtitle = desc,
+                    platform = "Continuar viendo",
                     progress = if (dur > 0L) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
                 ))
                 media[key] = WatchMedia(thumb, poster, intent)
             }
         }
     } catch (e: SecurityException) {
-        Log.w("LauncherWatchNext", "El proveedor no autoriza leer Watch Next", e)
+        Log.w("LauncherWatchNext", "Sin permiso READ_TV_LISTINGS", e)
     } catch (e: Exception) {
         Log.w("LauncherWatchNext", "Watch Next no disponible", e)
     }
@@ -161,11 +155,54 @@ private fun loadWatchNext(context: Context): Pair<List<LauncherWatchItem>, Map<S
 }
 
 @Suppress("NewApi")
-private fun registerWatchNextObserver(context: Context, observer: ContentObserver): Boolean =
-    Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && runCatching {
-        context.contentResolver.registerContentObserver(
-            TvContract.WatchNextPrograms.CONTENT_URI, true, observer
+private fun loadPreviewPrograms(context: Context): Pair<List<LauncherWatchItem>, Map<String, WatchMedia>> {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return emptyList<LauncherWatchItem>() to emptyMap()
+    val items = mutableListOf<LauncherWatchItem>()
+    val media = mutableMapOf<String, WatchMedia>()
+    try {
+        val projection = arrayOf(
+            TvContract.PreviewPrograms._ID,
+            TvContract.PreviewPrograms.COLUMN_TITLE,
+            TvContract.PreviewPrograms.COLUMN_SHORT_DESCRIPTION,
+            TvContract.PreviewPrograms.COLUMN_POSTER_ART_URI,
+            TvContract.PreviewPrograms.COLUMN_THUMBNAIL_URI,
+            TvContract.PreviewPrograms.COLUMN_INTENT_URI
         )
+        context.contentResolver.query(
+            TvContract.PreviewPrograms.CONTENT_URI,
+            projection, null, null, null
+        )?.use { c ->
+            val idI = c.getColumnIndexOrThrow(TvContract.PreviewPrograms._ID)
+            val titleI = c.getColumnIndexOrThrow(TvContract.PreviewPrograms.COLUMN_TITLE)
+            val descI = c.getColumnIndex(TvContract.PreviewPrograms.COLUMN_SHORT_DESCRIPTION)
+            val posterI = c.getColumnIndex(TvContract.PreviewPrograms.COLUMN_POSTER_ART_URI)
+            val thumbI = c.getColumnIndex(TvContract.PreviewPrograms.COLUMN_THUMBNAIL_URI)
+            val intentI = c.getColumnIndex(TvContract.PreviewPrograms.COLUMN_INTENT_URI)
+            while (c.moveToNext()) {
+                val title = c.getString(titleI)?.takeIf { it.isNotBlank() } ?: continue
+                val intent = if (intentI >= 0) c.getString(intentI)?.takeIf { it.isNotBlank() } else null ?: continue
+                val poster = if (posterI >= 0) c.getString(posterI)?.takeIf { it.isNotBlank() } else null
+                val thumb = if (thumbI >= 0) c.getString(thumbI)?.takeIf { it.isNotBlank() } else null
+                val desc = if (descI >= 0) c.getString(descI).orEmpty() else ""
+                val key = "pr_${c.getLong(idI)}"
+                items.add(LauncherWatchItem(
+                    id = key, title = title, subtitle = desc,
+                    platform = "Catálogo", progress = 0f
+                ))
+                media[key] = WatchMedia(thumb, poster, intent)
+            }
+        }
+    } catch (e: Exception) {
+        Log.w("LauncherPreview", "PreviewPrograms no disponible", e)
+    }
+    return items to media
+}
+
+@Suppress("NewApi")
+private fun registerTvObserver(context: Context, observer: ContentObserver): Boolean =
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && runCatching {
+        context.contentResolver.registerContentObserver(TvContract.WatchNextPrograms.CONTENT_URI, true, observer)
+        context.contentResolver.registerContentObserver(TvContract.PreviewPrograms.CONTENT_URI, true, observer)
     }.isSuccess
 
 @Composable
@@ -176,6 +213,7 @@ fun LauncherScreen() {
     val scope = rememberCoroutineScope()
     var apps by remember { mutableStateOf(emptyList<TvApp>()) }
     var watching by remember { mutableStateOf(emptyList<LauncherWatchItem>()) }
+    var catalog by remember { mutableStateOf(emptyList<LauncherWatchItem>()) }
     var watchMedia by remember { mutableStateOf<Map<String, WatchMedia>>(emptyMap()) }
     var loading by remember { mutableStateOf(true) }
     var refresh by remember { mutableIntStateOf(0) }
@@ -215,7 +253,28 @@ fun LauncherScreen() {
     fun notify(text: String) { Toast.makeText(context, text, Toast.LENGTH_SHORT).show() }
     fun dismissDialog() { dialog = null; focusEpoch++ }
     fun persistFavorites(value: List<String>) { favorites = value; prefs.favorites = value }
-    
+
+    // --- PERMISO DE CANALES EN PANTALLA (igual que Projectivy) ---
+    val tvPermission = "com.android.tv.permission.READ_TV_LISTINGS"
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            notify("Permiso concedido. Cargando Continuar viendo...")
+            refresh++
+        } else {
+            notify("Permiso denegado. Sin esto Android TV no muestra los canales.")
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            if (ContextCompat.checkSelfPermission(context, tvPermission) != PackageManager.PERMISSION_GRANTED) {
+                runCatching { permissionLauncher.launch(tvPermission) }
+            }
+        }
+    }
+
     fun contentFocus() {
         scope.launch {
             if (displayed.isNotEmpty()) {
@@ -226,33 +285,36 @@ fun LauncherScreen() {
                 watchState.scrollToItem(0)
                 withFrameNanos { }
                 runCatching { watchFocus.first().requestFocus() }
-            }
-            else runCatching { dockFocus.first().requestFocus() }
+            } else runCatching { dockFocus.first().requestFocus() }
         }
     }
 
-    LaunchedEffect(refresh, includeMobile) {
+    LaunchedEffect(refresh, includeMobile, visualSettings.showCatalog) {
         loading = true
         try {
             apps = withContext(Dispatchers.IO) { discoverApps(context, includeMobile) }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val (realItems, realMedia) = withContext(Dispatchers.IO) { loadWatchNext(context) }
-                watchMedia = realMedia
+                val (prevItems, prevMedia) = withContext(Dispatchers.IO) { loadPreviewPrograms(context) }
+                watchMedia = realMedia + prevMedia
                 watching = realItems
+                catalog = prevItems.distinctBy { it.title }.take(20)
             }
         } finally {
             loading = false
         }
     }
+
     DisposableEffect(context) {
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) { refresh++ }
         }
-        val registered = registerWatchNextObserver(context, observer)
+        val registered = registerTvObserver(context, observer)
         onDispose {
             if (registered) context.contentResolver.unregisterContentObserver(observer)
         }
     }
+
     DisposableEffect(context, lifecycle) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) { refresh++ }
@@ -265,6 +327,7 @@ fun LauncherScreen() {
         lifecycle.addObserver(observer)
         onDispose { context.unregisterReceiver(receiver); lifecycle.removeObserver(observer) }
     }
+
     LaunchedEffect(displayed.map { it.packageName }, loading, focusEpoch, showSettings) {
         if (!showSettings && dialog == null && !loading) {
             val requested = restoreApp?.takeIf { it in appFocus }
@@ -276,6 +339,7 @@ fun LauncherScreen() {
             } else contentFocus()
         }
     }
+
     BackHandler(enabled = !showSettings) {
         when {
             dialog != null -> dismissDialog()
@@ -283,6 +347,7 @@ fun LauncherScreen() {
             else -> contentFocus()
         }
     }
+
     if (showSettings) {
         LauncherSettingsScreen(
             store = visualStore,
@@ -292,18 +357,14 @@ fun LauncherScreen() {
         )
         return
     }
+
     var sceneOrigin by remember { mutableStateOf(IntOffset.Zero) }
     BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned {
         val p = it.positionInRoot()
         sceneOrigin = IntOffset(p.x.roundToInt(), p.y.roundToInt())
     }.onPreviewKeyEvent { event ->
         if (event.type == KeyEventType.KeyUp && event.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_MENU) {
-            if (lastApp != null) {
-                false 
-            } else {
-                showSettings = true
-                true
-            }
+            if (lastApp != null) false else { showSettings = true; true }
         } else false
     }) {
         val density = LocalDensity.current
@@ -328,7 +389,6 @@ fun LauncherScreen() {
         val isDarkTheme = visualSettings.theme == LauncherTheme.DARK
         val textOnGlass = if (isDarkTheme) Color.White else Color(0xFF1B2430)
         val textOnGlassSecondary = if (isDarkTheme) Muted else Color(0xFF536070)
-        
         val sideBarBg = if (isDarkTheme) Color(0xFF1E1E24) else Color(0xFFE2E2E5)
         val sideBarFocusedBg = if (isDarkTheme) Color(0xFF3A3A44) else Color(0xFFC5C5D0)
         val sideBarIconColor = if (isDarkTheme) Color.White.copy(alpha = 0.7f) else Color.Black.copy(alpha = 0.7f)
@@ -340,7 +400,8 @@ fun LauncherScreen() {
                 androidx.compose.material3.LocalTextStyle.current.copy(fontFamily = uiFontFamily)
         ) {
             LauncherWallpaper(visualSettings, Modifier.fillMaxSize())
-            
+
+            // Barra lateral sólida
             Box(
                 Modifier.offset(x0 + d(50), y0 + d(160))
                     .size(d(80), d(400))
@@ -386,6 +447,8 @@ fun LauncherScreen() {
                     }
                 }
             }
+
+            // Saludo
             SettingsGlassPanel(Modifier.offset(x0 + d(160), y0 + d(42)).size(d(640), d(104)), radius = df(visualSettings.cornerDp)) {
                 Column(Modifier.padding(horizontal = d(28), vertical = d(20)), verticalArrangement = Arrangement.spacedBy(d(7))) {
                     val greeting = when (LocalTime.now().hour) { in 5..11 -> "Buenos días"; in 12..19 -> "Buenas tardes"; else -> "Buenas noches" }
@@ -393,25 +456,27 @@ fun LauncherScreen() {
                     Text(subtitle, fontSize = (15 * scale).sp, color = textOnGlassSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
+
+            // Reloj
             LauncherClock(
                 scale = scale,
                 primary = textOnGlass,
                 secondary = textOnGlassSecondary,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(end = d(34), top = d(42))
-                    .width(d(240))
+                modifier = Modifier.align(Alignment.TopEnd).padding(end = d(34), top = d(42)).width(d(240))
             )
+
+            // Continuar viendo
             val watchLayout = visualSettings.watchLayout
             val watchCardW = if (watchLayout == WatchLayout.HORIZONTAL) 360f else 180f
             val watchCardH = if (watchLayout == WatchLayout.HORIZONTAL) visualSettings.watchHeightDp else 280f
             val watchRowH = watchCardH + 16f
+
             Text("Continuar viendo", Modifier.offset(x0 + d(160), y0 + df(cardLayout.watchTop - 40f)),
                 fontSize = (22 * scale).sp, fontWeight = FontWeight.SemiBold, color = textOnGlass)
-            Text(if (watching.isNotEmpty()) "WATCH NEXT" else "",
+            Text(if (watching.isNotEmpty()) "ANDROID TV" else "",
                 Modifier.offset(x0 + d(1025), y0 + df(cardLayout.watchTop - 34f)),
                 fontSize = (11 * scale).sp, color = textOnGlassSecondary)
-            
+
             if (watching.isNotEmpty()) {
                 LazyRow(
                     Modifier.offset(x0 + d(160), y0 + df(cardLayout.watchTop)).size(d(1094), df(watchRowH)),
@@ -478,13 +543,17 @@ fun LauncherScreen() {
                         .focusRequester(emptyWatchFocus)
                         .focusable()
                         .clickable {
-                            try {
-                                // Intentar abrir la pantalla de selección de launcher
-                                context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                                notify("Selecciona Liquid Glass TV como Inicio")
-                            } catch (e: Exception) {
-                                context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                                notify("Ve a Aplicaciones > Inicio y elige este launcher")
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                                ContextCompat.checkSelfPermission(context, tvPermission) != PackageManager.PERMISSION_GRANTED) {
+                                runCatching { permissionLauncher.launch(tvPermission) }
+                                notify("Acepta 'leer listas de canales de TV' en el cuadro que apareció")
+                            } else {
+                                try {
+                                    context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                } catch (e: Exception) {
+                                    runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                                        .onFailure { notify("Ve a Ajustes > Aplicaciones > Inicio") }
+                                }
                             }
                         },
                     radius = df(visualSettings.cornerDp)
@@ -494,23 +563,61 @@ fun LauncherScreen() {
                         verticalArrangement = Arrangement.spacedBy(d(8))) {
                         Text(if (loading) "Cargando Continuar viendo…" else "No hay contenido disponible para continuar.",
                             color = textOnGlass, fontSize = (18 * scale).sp)
-                        Text("Presiona OK aquí para abrir los ajustes de Inicio.\nAndroid TV requiere que esta app sea el Launcher Predeterminado para dar acceso a los datos.",
-                            color = textOnGlassSecondary, fontSize = (13 * scale).sp, textAlign = TextAlign.Center)
+                        Text(
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                                ContextCompat.checkSelfPermission(context, tvPermission) != PackageManager.PERMISSION_GRANTED)
+                                "Presiona OK para otorgar el permiso de leer listas de canales de TV."
+                            else
+                                "Presiona OK para abrir Ajustes de Inicio, o asegúrate de que CloudStream/Netflix compartan su canal.",
+                            color = textOnGlassSecondary, fontSize = (13 * scale).sp, textAlign = TextAlign.Center
+                        )
                     }
                 }
             }
+
+            // Catálogo / Recomendaciones (si está activado y hay datos)
+            var appsTopUsed = cardLayout.appsTop
+            if (visualSettings.showCatalog && catalog.isNotEmpty()) {
+                val catalogTop = cardLayout.watchTop + (if (watchLayout == WatchLayout.VERTICAL) 280f else visualSettings.watchHeightDp) + 52f
+                Text("Catálogo y recomendaciones", Modifier.offset(x0 + d(160), y0 + df(catalogTop - 36f)),
+                    fontSize = (20 * scale).sp, fontWeight = FontWeight.SemiBold, color = textOnGlass)
+                LazyRow(
+                    Modifier.offset(x0 + d(160), y0 + df(catalogTop)).size(d(1094), df(watchRowH)),
+                    contentPadding = PaddingValues(d(8)),
+                    horizontalArrangement = Arrangement.spacedBy(df(visualSettings.watchSpacingDp))
+                ) {
+                    itemsIndexed(catalog, key = { _, item -> item.id }) { _, item ->
+                        WatchCard(
+                            item = item,
+                            media = watchMedia[item.id],
+                            layout = watchLayout,
+                            scale = scale,
+                            modifier = Modifier.size(d(watchCardW.toInt()), df(watchCardH))
+                        ) {
+                            val intentUri = watchMedia[item.id]?.intentUri
+                            if (intentUri == null || !launchWatchNext(context, intentUri)) {
+                                notify("No se pudo abrir el catálogo.")
+                            }
+                        }
+                    }
+                }
+                appsTopUsed = max(appsTopUsed, catalogTop + watchCardH + 56f)
+            }
+
+            // Fila de Apps
             val title = when {
                 search.isNotBlank() -> "Apps · $search"
                 section == Section.FAVORITES -> "Apps · Favoritos"
                 section == Section.GAMES -> "Apps · Juegos"
                 else -> "Apps"
             }
-            Text(title, Modifier.offset(x0 + d(160), y0 + df(cardLayout.appsTop - 40f)).width(d(900)),
+            Text(title, Modifier.offset(x0 + d(160), y0 + df(appsTopUsed - 40f)).width(d(900)),
                 fontSize = (22 * scale).sp, fontWeight = FontWeight.SemiBold, color = textOnGlass, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${displayed.size} instaladas", Modifier.offset(x0 + d(1090), y0 + df(cardLayout.appsTop - 34f)),
+            Text("${displayed.size} instaladas", Modifier.offset(x0 + d(1090), y0 + df(appsTopUsed - 34f)),
                 fontSize = (12 * scale).sp, color = textOnGlassSecondary)
+
             LazyRow(
-                Modifier.offset(x0 + d(160), y0 + df(cardLayout.appsTop)).size(d(1070), df(visualSettings.appHeightDp + 34f)),
+                Modifier.offset(x0 + d(160), y0 + df(appsTopUsed)).size(d(1070), df(visualSettings.appHeightDp + 34f)),
                 state = appsState,
                 contentPadding = PaddingValues(d(8)),
                 horizontalArrangement = Arrangement.spacedBy(df(visualSettings.appSpacingDp))
@@ -539,9 +646,7 @@ fun LauncherScreen() {
                                                 withFrameNanos { }
                                                 runCatching { watchFocus.getOrNull(targetIndex)?.requestFocus() }
                                             } else runCatching { dockFocus[0].requestFocus() }
-                                        } else {
-                                            runCatching { emptyWatchFocus.requestFocus() }
-                                        }
+                                        } else runCatching { emptyWatchFocus.requestFocus() }
                                     }
                                     true
                                 } else false
@@ -556,16 +661,18 @@ fun LauncherScreen() {
                     )
                 }
             }
+
             if (displayed.isEmpty()) Text(
-                if (loading) "Cargando aplicaciones…" else "No hay apps en esta vista. Usa el menú para cambiar el filtro.",
-                Modifier.offset(x0 + d(172), y0 + df(cardLayout.appsTop + 48f)),
+                if (loading) "Cargando aplicaciones…" else "No hay apps en esta vista.",
+                Modifier.offset(x0 + d(172), y0 + df(appsTopUsed + 48f)),
                 fontSize = (17 * scale).sp, color = textOnGlassSecondary)
-            if (cardLayout.appsTop + visualSettings.appHeightDp + 34f < 668f)
-                Text("OK  Abrir    ·    Arriba  Continuar viendo    ·    Izquierda  Menú    ·    Mantén OK / Menú  Opciones",
-                    Modifier.offset(x0 + d(160), y0 + d(680)).width(d(1094)),
-                    fontSize = (13 * scale).sp, color = textOnGlassSecondary.copy(alpha = .85f), maxLines = 1)
+
+            Text("OK Abrir · Arriba Continuar viendo · Izquierda Menú · Mantén OK / Menú Opciones",
+                Modifier.offset(x0 + d(160), y0 + d(680)).width(d(1094)),
+                fontSize = (13 * scale).sp, color = textOnGlassSecondary.copy(alpha = .85f), maxLines = 1)
         }
     }
+
     if (dialog == "search") {
         var draft by remember { mutableStateOf(search) }
         val initial = remember { FocusRequester() }
@@ -577,7 +684,7 @@ fun LauncherScreen() {
     }
     if (dialog == "categories") {
         AlertDialog(onDismissRequest = { dismissDialog() }, title = { Text("Categorías") },
-            text = { Text("Juegos utiliza la categoría declarada por cada aplicación. Las apps sin esa categoría siguen disponibles en Todas.") },
+            text = { Text("Juegos utiliza la categoría declarada por cada aplicación.") },
             confirmButton = { TvDialogButton("Juegos", initial = true) { section = Section.GAMES; search = ""; dismissDialog() } },
             dismissButton = { TvDialogButton("Todas las apps") { section = Section.HOME; search = ""; dismissDialog() } })
     }
@@ -592,7 +699,6 @@ private fun LauncherAppCover(
 ) {
     val context = LocalContext.current
     var banner by remember(packageName) { mutableStateOf<ImageBitmap?>(null) }
-
     LaunchedEffect(packageName) {
         banner = withContext(Dispatchers.IO) {
             runCatching {
@@ -601,7 +707,6 @@ private fun LauncherAppCover(
             }.getOrNull()
         }
     }
-
     Box(modifier, contentAlignment = Alignment.Center) {
         val customBitmap = customIcon as? ImageBitmap
         val customPainter = customIcon as? Painter
@@ -610,38 +715,21 @@ private fun LauncherAppCover(
         val fallbackBitmap = remember(fallbackDrawable) {
             fallbackDrawable?.let { runCatching { drawableToImageBitmap(it) }.getOrNull() }
         }
-
         when {
-            customBitmap != null ->
-                Image(customBitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            customPainter != null ->
-                Image(customPainter, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            !customPath.isNullOrBlank() ->
-                AsyncImage(
-                    model = ImageRequest.Builder(context).data(customPath).crossfade(true).build(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            banner != null ->
-                Image(banner!!, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            fallbackIcon is ImageVector ->
-                Icon(fallbackIcon, contentDescription = null, tint = Color.Unspecified, modifier = Modifier.size(56.dp))
-            fallbackBitmap != null ->
-                Image(fallbackBitmap, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.size(64.dp))
-            fallbackIcon is Painter ->
-                Icon(fallbackIcon, contentDescription = null, tint = Color.Unspecified, modifier = Modifier.size(56.dp))
+            customBitmap != null -> Image(customBitmap, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            customPainter != null -> Image(customPainter, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            !customPath.isNullOrBlank() -> AsyncImage(ImageRequest.Builder(context).data(customPath).crossfade(true).build(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            banner != null -> Image(banner!!, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            fallbackIcon is ImageVector -> Icon(fallbackIcon, null, tint = Color.Unspecified, modifier = Modifier.size(56.dp))
+            fallbackBitmap != null -> Image(fallbackBitmap, null, contentScale = ContentScale.Fit, modifier = Modifier.size(64.dp))
+            fallbackIcon is Painter -> Icon(fallbackIcon, null, tint = Color.Unspecified, modifier = Modifier.size(56.dp))
             else -> {
-                val pmBitmap by produceState<ImageBitmap?>(initialValue = null, packageName) {
+                val pmBitmap by produceState<ImageBitmap?>(null, packageName) {
                     value = withContext(Dispatchers.IO) {
-                        runCatching {
-                            drawableToImageBitmap(context.packageManager.getApplicationIcon(packageName))
-                        }.getOrNull()
+                        runCatching { drawableToImageBitmap(context.packageManager.getApplicationIcon(packageName)) }.getOrNull()
                     }
                 }
-                if (pmBitmap != null) {
-                    Image(pmBitmap!!, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.size(64.dp))
-                }
+                if (pmBitmap != null) Image(pmBitmap!!, null, contentScale = ContentScale.Fit, modifier = Modifier.size(64.dp))
             }
         }
     }
@@ -674,8 +762,7 @@ private fun AppCard(
     val s = LocalLauncherVisualSettings.current
     val context = LocalContext.current
     val sceneScale = LocalGlassScene.current.scale
-    val focusScale by animateFloatAsState(if (focused) 1.035f else 1f,
-        animationSpec = tween(if (s.animations) 140 else 0), label = "appFocus")
+    val focusScale by animateFloatAsState(if (focused) 1.035f else 1f, tween(if (s.animations) 140 else 0), label = "appFocus")
     val cardShape = launcherAppCardShape(s, sceneScale)
     val labelHeight = (22 * sceneScale).dp
     val borderWidthDp = ((if (focused) max(2f, s.borderDp) else s.borderDp) * sceneScale).dp
@@ -686,19 +773,11 @@ private fun AppCard(
         Column(
             modifier
                 .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocused() }
-                .semantics {
-                    contentDescription = "${app.label}${if (pinned) ", favorita" else ""}"
-                    role = Role.Button
-                }
-                .combinedClickable(
-                    onClick = onOpen,
-                    onLongClick = { showMenu = true },
-                    onLongClickLabel = "Opciones de aplicación"
-                )
+                .semantics { contentDescription = "${app.label}${if (pinned) ", favorita" else ""}"; role = Role.Button }
+                .combinedClickable(onClick = onOpen, onLongClick = { showMenu = true }, onLongClickLabel = "Opciones")
                 .onPreviewKeyEvent { event ->
                     if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_MENU) {
-                        showMenu = true
-                        true
+                        showMenu = true; true
                     } else false
                 },
             horizontalAlignment = Alignment.CenterHorizontally
@@ -707,55 +786,29 @@ private fun AppCard(
                 Modifier.weight(1f).fillMaxWidth()
                     .graphicsLayer { scaleX = focusScale; scaleY = focusScale }
                     .clip(cardShape)
-                    .then(
-                        if (borderWidthDp > 0.dp) Modifier.border(borderWidthDp, borderColor, cardShape)
-                        else Modifier
-                    ),
+                    .then(if (borderWidthDp > 0.dp) Modifier.border(borderWidthDp, borderColor, cardShape) else Modifier),
                 contentAlignment = Alignment.Center
             ) {
-                LauncherAppCover(
-                    packageName = app.packageName,
-                    fallbackIcon = app.icon,
-                    customIcon = s.customIcons[app.packageName],
-                    modifier = Modifier.fillMaxSize()
-                )
-                if (pinned) Icon(
-                    Icons.Rounded.Star, null, tint = s.accent.color,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding((6 * sceneScale).dp)
-                        .size((14 * sceneScale).dp)
-                )
+                LauncherAppCover(app.packageName, app.icon, s.customIcons[app.packageName], Modifier.fillMaxSize())
+                if (pinned) Icon(Icons.Rounded.Star, null, tint = s.accent.color,
+                    modifier = Modifier.align(Alignment.TopEnd).padding((6 * sceneScale).dp).size((14 * sceneScale).dp))
             }
-            Box(
-                Modifier.fillMaxWidth().height(labelHeight),
-                contentAlignment = Alignment.Center
-            ) {
-                if (focused) {
-                    Text(
-                        app.label,
-                        color = labelColor,
-                        fontSize = (12 * sceneScale).sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = (4 * sceneScale).dp)
-                    )
-                }
+            Box(Modifier.fillMaxWidth().height(labelHeight), contentAlignment = Alignment.Center) {
+                if (focused) Text(app.label, color = labelColor, fontSize = (12 * sceneScale).sp,
+                    fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = (4 * sceneScale).dp))
             }
         }
 
-        // --- MENÚ CONTEXTUAL FLOTANTE (DropdownMenu) ---
         DropdownMenu(
             expanded = showMenu,
             onDismissRequest = { showMenu = false },
             modifier = Modifier
                 .background(if (s.theme == LauncherTheme.DARK) Color(0xFF2A2A35) else Color.White)
-                .border(1.dp, if (s.theme == LauncherTheme.DARK) Color.White.copy(alpha = 0.1f) else Color.Black.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
+                .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
                 .clip(RoundedCornerShape(12.dp))
         ) {
             val textColor = if (s.theme == LauncherTheme.DARK) Color.White else Color.Black
-            
             DropdownMenuItem(
                 text = { Text(if (pinned) "Quitar de favoritos" else "Fijar en favoritos", color = textColor) },
                 onClick = {
@@ -764,7 +817,6 @@ private fun AppCard(
                 },
                 leadingIcon = { Icon(Icons.Rounded.Star, null, tint = s.accent.color) }
             )
-            
             DropdownMenuItem(
                 text = { Text("Mover a la izquierda ←", color = textColor) },
                 onClick = {
@@ -774,7 +826,6 @@ private fun AppCard(
                 },
                 leadingIcon = { Icon(Icons.Rounded.ArrowBack, null, tint = s.accent.color) }
             )
-            
             DropdownMenuItem(
                 text = { Text("Mover a la derecha →", color = textColor) },
                 onClick = {
@@ -784,9 +835,7 @@ private fun AppCard(
                 },
                 leadingIcon = { Icon(Icons.Rounded.ArrowForward, null, tint = s.accent.color) }
             )
-
-            Divider(color = if (s.theme == LauncherTheme.DARK) Color.Gray.copy(alpha = 0.3f) else Color.LightGray)
-
+            Divider(color = Color.Gray.copy(alpha = 0.3f))
             DropdownMenuItem(
                 text = { Text("Apariencia e íconos", color = textColor) },
                 onClick = { showMenu = false; onOpenSettings() },
@@ -820,15 +869,12 @@ private fun WatchCard(
     val accent = s.accent.color
     val context = LocalContext.current
     val isHorizontal = layout == WatchLayout.HORIZONTAL
-    val imageUrl = if (isHorizontal) (media?.thumbnailUrl ?: media?.posterUrl)
-    else (media?.posterUrl ?: media?.thumbnailUrl)
-    val reqW = if (isHorizontal) 960 else 720
-    val reqH = if (isHorizontal) 540 else 1080
-    val imageRequest = remember(imageUrl, reqW, reqH) {
+    val imageUrl = (media?.posterUrl ?: media?.thumbnailUrl) ?: (if (isHorizontal) media?.thumbnailUrl else media?.posterUrl)
+    val imageRequest = remember(imageUrl) {
         imageUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .size(reqW, reqH)
+                .size(Size.ORIGINAL)
                 .crossfade(true)
                 .build()
         }
@@ -839,41 +885,56 @@ private fun WatchCard(
             .onFocusChanged { focused = it.isFocused }
             .semantics { role = Role.Button }
             .clickable(onClick = onOpen),
-        radius = (LocalLauncherVisualSettings.current.cornerDp * scale).dp,
+        radius = (s.cornerDp * scale).dp,
         focused = focused
     ) {
         if (isHorizontal) {
-            Row(
-                Modifier.fillMaxSize().padding((10 * scale).dp),
-                horizontalArrangement = Arrangement.spacedBy((12 * scale).dp)
-            ) {
+            Row(Modifier.fillMaxSize().padding((10 * scale).dp), horizontalArrangement = Arrangement.spacedBy((12 * scale).dp)) {
                 Box(
                     Modifier.width((110 * scale).dp).fillMaxHeight()
                         .clip(RoundedCornerShape((10 * scale).dp))
-                        .background(Brush.linearGradient(listOf(accent.copy(alpha = .75f), Color(0xFF172C44)))),
+                        .background(Color(0xFF1B2A3A)),
                     contentAlignment = Alignment.Center
                 ) {
                     if (imageRequest != null) {
-                        AsyncImage(
-                            model = imageRequest,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
+                        AsyncImage(model = imageRequest, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     } else {
-                        Icon(Icons.Rounded.PlayCircle, null, tint = Color.White.copy(alpha = .9f),
-                            modifier = Modifier.size((28 * scale).dp))
+                        Icon(Icons.Rounded.PlayCircle, null, tint = Color.White.copy(alpha = .9f), modifier = Modifier.size((28 * scale).dp))
                     }
                 }
                 Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
                     Column(verticalArrangement = Arrangement.spacedBy((3 * scale).dp)) {
-                        Text(item.title, color = primary, fontWeight = FontWeight.SemiBold,
-                            fontSize = (14 * scale).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(item.subtitle, color = secondary, fontSize = (11 * scale).sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(item.platform, color = accent, fontSize = (10 * scale).sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(item.title, color = primary, fontWeight = FontWeight.SemiBold, fontSize = (14 * scale).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(item.subtitle, color = secondary, fontSize = (11 * scale).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(item.platform, color = accent, fontSize = (10 * scale).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                    if (item.progress > 0f) {
+                        LinearProgressIndicator(
+                            progress = { item.progress.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height((3 * scale).dp).clip(CircleShape),
+                            color = accent,
+                            trackColor = Color.White.copy(alpha = .14f)
+                        )
+                    }
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxSize().padding((8 * scale).dp), verticalArrangement = Arrangement.spacedBy((4 * scale).dp)) {
+                Box(
+                    Modifier.fillMaxWidth().weight(1f)
+                        .clip(RoundedCornerShape((10 * scale).dp))
+                        .background(Color(0xFF1B2A3A)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (imageRequest != null) {
+                        AsyncImage(model = imageRequest, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    } else {
+                        Icon(Icons.Rounded.PlayCircle, null, tint = Color.White.copy(alpha = .9f), modifier = Modifier.size((38 * scale).dp))
+                    }
+                }
+                Text(item.title, color = primary, fontWeight = FontWeight.SemiBold, fontSize = (12 * scale).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(item.platform, color = accent, fontSize = (9 * scale).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (item.progress > 0f) {
                     LinearProgressIndicator(
                         progress = { item.progress.coerceIn(0f, 1f) },
                         modifier = Modifier.fillMaxWidth().height((3 * scale).dp).clip(CircleShape),
@@ -881,40 +942,6 @@ private fun WatchCard(
                         trackColor = Color.White.copy(alpha = .14f)
                     )
                 }
-            }
-        } else {
-            Column(
-                Modifier.fillMaxSize().padding((8 * scale).dp),
-                verticalArrangement = Arrangement.spacedBy((4 * scale).dp)
-            ) {
-                Box(
-                    Modifier.fillMaxWidth().weight(1f)
-                        .clip(RoundedCornerShape((10 * scale).dp))
-                        .background(Brush.linearGradient(listOf(accent.copy(alpha = .75f), Color(0xFF172C44)))),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (imageRequest != null) {
-                        AsyncImage(
-                            model = imageRequest,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Icon(Icons.Rounded.PlayCircle, null, tint = Color.White.copy(alpha = .9f),
-                            modifier = Modifier.size((38 * scale).dp))
-                    }
-                }
-                Text(item.title, color = primary, fontWeight = FontWeight.SemiBold,
-                    fontSize = (12 * scale).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(item.platform, color = accent, fontSize = (9 * scale).sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                LinearProgressIndicator(
-                    progress = { item.progress.coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().height((3 * scale).dp).clip(CircleShape),
-                    color = accent,
-                    trackColor = Color.White.copy(alpha = .14f)
-                )
             }
         }
     }
