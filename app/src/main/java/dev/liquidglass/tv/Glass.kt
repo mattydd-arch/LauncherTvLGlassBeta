@@ -137,13 +137,6 @@ fun LauncherClock(
     }
 }
 
-/**
- * Cristal con "Truco de 2 imágenes" (Desenfoque estático):
- * - Si la TV es Android 12+, usa el desenfoque en tiempo real por GPU.
- * - Si es Android 11 o menor, usa el desenfoque estático de la imagen de fondo, 
- *   que la recorta y la pone justo detrás de la tarjeta para simular el cristal sin trabar la TV.
- * - Si el usuario elige "Cristal Sólido" en ajustes, usa un color oscuro semitransparente.
- */
 @Composable
 fun GlassPanel(modifier: Modifier = Modifier, radius: Dp = 28.dp, focused: Boolean = false,
                content: @Composable BoxScope.() -> Unit) {
@@ -153,9 +146,7 @@ fun GlassPanel(modifier: Modifier = Modifier, radius: Dp = 28.dp, focused: Boole
     var origin by remember { mutableStateOf(IntOffset.Zero) }
     val shape = RoundedCornerShape(radius)
     val isDark = settings.theme == LauncherTheme.DARK
-    
-    val useStaticBlur = settings.transparency < 0.99f
-    val useRealBlur = Build.VERSION.SDK_INT >= 31 && settings.blurDp > 0f
+    val supportsBlur = Build.VERSION.SDK_INT >= 31 && settings.blurDp > 0f
 
     Box(modifier
         .onGloballyPositioned {
@@ -164,14 +155,10 @@ fun GlassPanel(modifier: Modifier = Modifier, radius: Dp = 28.dp, focused: Boole
         }
         .clip(shape)) {
         
-        if (useStaticBlur || useRealBlur) {
-            // EL TRUCO DE LAS 2 IMÁGENES:
-            // Dibujamos la misma imagen del fondo, pero recortada y desenfocada.
+        if (supportsBlur) {
             Layout(content = {
                 val backgroundModifier = Modifier.fillMaxSize().graphicsLayer {
-                    // En Android 11, Modifier.blur no hace nada nativo, pero el RenderEffect de Compose 
-                    // dibuja un "borroso" usando software rendering (es rápido para recortes).
-                    val blur = with(density) { (if (settings.blurDp > 0) settings.blurDp else 25f).dp.toPx() }
+                    val blur = with(density) { (settings.blurDp * scene.scale).dp.toPx() }
                     renderEffect = BlurEffect(blur, blur, TileMode.Clamp)
                 }
                 val background = scene.background
@@ -186,15 +173,15 @@ fun GlassPanel(modifier: Modifier = Modifier, radius: Dp = 28.dp, focused: Boole
             }
         }
 
-        // Capa de color encima de la imagen desenfocada (le da el tinte oscuro)
-        val opacity = (1f - settings.transparency).coerceIn(0.1f, 0.9f)
+        val opacity = if (supportsBlur) (1f - settings.transparency).coerceIn(0.3f, 0.9f) 
+                      else (1f - settings.transparency).coerceIn(0.85f, 1f)
+        
         if (isDark) {
             Box(Modifier.matchParentSize().background(Color(0xFF12141A).copy(alpha = opacity)))
         } else {
             Box(Modifier.matchParentSize().background(Color(0xFFF0F4F8).copy(alpha = opacity)))
         }
 
-        // Reflejo superior
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
             Color.White.copy(alpha = if (focused) 0.15f else 0.05f),
             Color.Transparent
@@ -202,7 +189,6 @@ fun GlassPanel(modifier: Modifier = Modifier, radius: Dp = 28.dp, focused: Boole
 
         content()
 
-        // Borde
         val borderColorInactive = if (isDark) Color.White.copy(alpha = .15f) else Color.White.copy(alpha = .5f)
         val border = (if (focused) maxOf(2f, settings.borderDp) else settings.borderDp) * scene.scale
         if (border > 0f) {
