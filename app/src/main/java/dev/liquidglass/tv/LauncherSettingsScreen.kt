@@ -8,6 +8,7 @@ import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
@@ -60,9 +61,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import coil.size.Size
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -352,6 +353,18 @@ fun LauncherSettingsScreen(
     val orderedApps = remember(apps) { apps.sortedBy { it.label.lowercase(Locale.ROOT) } }
     val firstFocus = remember { FocusRequester() }
 
+    val tvPermission = "com.android.tv.permission.READ_TV_LISTINGS"
+    var hasTvPerm by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                ContextCompat.checkSelfPermission(context, tvPermission) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        hasTvPerm = granted
+        Toast.makeText(context, if (granted) "Permiso de canales concedido" else "Permiso denegado", Toast.LENGTH_SHORT).show()
+    }
+
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
     fun update(value: LauncherVisualSettings) = store.write(value)
     fun releaseUnused(old: LauncherVisualSettings, new: LauncherVisualSettings) {
@@ -495,7 +508,54 @@ fun LauncherSettingsScreen(
                                 }
                                 SettingsCategory.WATCH -> {
                                     SettingsGroup("Continuar Viendo y Catálogo") {
-                                        ToggleSetting(Icons.Rounded.Movie, "Mostrar catálogo y recomendaciones", "Lee PreviewPrograms de CloudStream/Netflix/TV", settings.showCatalog) { update(settings.copy(showCatalog = it)) }
+                                        // BOTONES DE PERMISO ESTILO PROJECTIVY
+                                        SettingsAction(
+                                            Icons.Rounded.Lock,
+                                            "Permiso de Canales de TV",
+                                            if (hasTvPerm) "Concedido (OK)" else "Pulsa para activar el cuadro de Permitir / No permitir"
+                                        ) {
+                                            if (hasTvPerm) {
+                                                toast("Permiso ya concedido")
+                                            } else {
+                                                runCatching { permLauncher.launch(tvPermission) }
+                                                    .onFailure { toast("No se pudo abrir el cuadro. Actívalo en Ajustes de la App.") }
+                                            }
+                                        }
+                                        SettingsAction(
+                                            Icons.Rounded.Notifications,
+                                            "Acceso a Notificaciones (Reproducir ahora)",
+                                            "Abre Permisos especiales para leer notificaciones de medios"
+                                        ) {
+                                            val intents = listOf(
+                                                Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                                Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            )
+                                            var opened = false
+                                            for (i in intents) if (runCatching { context.startActivity(i) }.isSuccess) { opened = true; break }
+                                            if (!opened) toast("No se pudo abrir Acceso a Notificaciones.")
+                                        }
+                                        SettingsAction(
+                                            Icons.Rounded.Settings,
+                                            "Abrir Ajustes de la App (Permisos)",
+                                            "Por si ya denegaste el cuadro antes y quieres reactivarlo"
+                                        ) {
+                                            runCatching {
+                                                context.startActivity(
+                                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                )
+                                            }.onFailure { toast("No se pudo abrir Ajustes de la App.") }
+                                        }
+
+                                        Spacer(Modifier.height(8.dp))
+                                        ToggleSetting(
+                                            Icons.Rounded.Movie,
+                                            "Mostrar catálogo y recomendaciones",
+                                            if (hasTvPerm) "Lee PreviewPrograms de CloudStream/Netflix/TV"
+                                            else "Requiere aceptar el Permiso de Canales de TV arriba",
+                                            settings.showCatalog
+                                        ) { update(settings.copy(showCatalog = it)) }
+
                                         CycleSetting(Icons.Rounded.ViewAgenda, "Orientación", settings.watchLayout.title, WatchLayout.entries.toList(), settings.watchLayout) { update(settings.copy(watchLayout = it)) }
                                         BarStepSetting(Icons.Rounded.PlayCircle, "Tamaño de tarjetas", "${settings.watchHeightDp.roundToInt()} dp", settings.watchHeightDp, 70f, 150f, 2f) { update(settings.copy(watchHeightDp = it)) }
                                         BarStepSetting(Icons.Rounded.SwapVert, "Mover fila (Arriba/Abajo)", "${settings.watchOffsetYDp.roundToInt()} dp", settings.watchOffsetYDp, -300f, 300f, 5f) { update(settings.copy(watchOffsetYDp = it)) }
