@@ -4,10 +4,8 @@
 )
 package dev.liquidglass.tv
 
-import android.app.Activity
 import android.app.role.RoleManager
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
@@ -305,15 +303,6 @@ fun rememberLauncherVisualSettings(store: LauncherSettingsStore): State<Launcher
 
 val LocalLauncherVisualSettings = staticCompositionLocalOf { LauncherVisualSettings() }
 
-private fun Context.findActivity(): Activity? {
-    var ctx: Context = this
-    while (ctx is ContextWrapper) {
-        if (ctx is Activity) return ctx
-        ctx = ctx.baseContext
-    }
-    return null
-}
-
 @Composable
 fun SettingsGlassPanel(modifier: Modifier = Modifier, radius: Dp = (LocalLauncherVisualSettings.current.cornerDp * LocalGlassScene.current.scale).dp, focused: Boolean = false, content: @Composable BoxScope.() -> Unit) {
     val s = LocalLauncherVisualSettings.current
@@ -371,46 +360,23 @@ fun LauncherSettingsScreen(
     val tvPermission = "com.android.tv.permission.READ_TV_LISTINGS"
     var hasTvPerm by remember {
         mutableStateOf(
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-                ContextCompat.checkSelfPermission(context, tvPermission) == PackageManager.PERMISSION_GRANTED
+            ContextCompat.checkSelfPermission(context, tvPermission) == PackageManager.PERMISSION_GRANTED
         )
     }
-
-    fun refreshTvPerm() {
-        hasTvPerm = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-            ContextCompat.checkSelfPermission(context, tvPermission) == PackageManager.PERMISSION_GRANTED
+    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        hasTvPerm = granted || (ContextCompat.checkSelfPermission(context, tvPermission) == PackageManager.PERMISSION_GRANTED)
+        Toast.makeText(context, if (hasTvPerm) "Permiso de canales concedido" else "Permiso denegado", Toast.LENGTH_SHORT).show()
     }
 
-    // Refresca el estado real cada vez que la pantalla vuelve a primer plano
-    // (por ejemplo, tras conceder el permiso en Ajustes de Android TV).
-    DisposableEffect(lifecycle) {
+    DisposableEffect(context, lifecycle) {
+        hasTvPerm = ContextCompat.checkSelfPermission(context, tvPermission) == PackageManager.PERMISSION_GRANTED
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) refreshTvPerm()
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasTvPerm = ContextCompat.checkSelfPermission(context, tvPermission) == PackageManager.PERMISSION_GRANTED
+            }
         }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
-    }
-    LaunchedEffect(Unit) { refreshTvPerm() }
-
-    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        refreshTvPerm()
-        if (granted) {
-            Toast.makeText(context, "Permiso de canales concedido", Toast.LENGTH_SHORT).show()
-        } else {
-            val activity = context.findActivity()
-            val canAskAgain = activity?.shouldShowRequestPermissionRationale(tvPermission) ?: false
-            if (!canAskAgain) {
-                Toast.makeText(context, "Permiso denegado. Abriendo Ajustes de la App para activarlo manualmente.", Toast.LENGTH_LONG).show()
-                runCatching {
-                    context.startActivity(
-                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                }
-            } else {
-                Toast.makeText(context, "Permiso denegado. Puedes volver a intentarlo.", Toast.LENGTH_SHORT).show()
-            }
-        }
     }
 
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
@@ -556,24 +522,18 @@ fun LauncherSettingsScreen(
                                 }
                                 SettingsCategory.WATCH -> {
                                     SettingsGroup("Continuar Viendo y Catálogo") {
+                                        val currentPerm = ContextCompat.checkSelfPermission(context, tvPermission) == PackageManager.PERMISSION_GRANTED
+                                        hasTvPerm = currentPerm
                                         SettingsAction(
                                             Icons.Rounded.Lock,
                                             "Permiso de Canales de TV",
-                                            if (hasTvPerm) "Concedido (OK)" else "Pulsa para solicitar o abrir Ajustes de la App"
+                                            if (currentPerm) "Concedido (OK)" else "Pulsa para activar el cuadro de Permitir / No permitir"
                                         ) {
-                                            if (hasTvPerm) {
+                                            if (currentPerm) {
                                                 toast("Permiso ya concedido")
                                             } else {
                                                 runCatching { permLauncher.launch(tvPermission) }
-                                                    .onFailure {
-                                                        toast("No se pudo lanzar el cuadro. Abriendo Ajustes de la App.")
-                                                        runCatching {
-                                                            context.startActivity(
-                                                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
-                                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                            )
-                                                        }
-                                                    }
+                                                    .onFailure { toast("No se pudo abrir el cuadro. Actívalo en Ajustes de la App.") }
                                             }
                                         }
                                         SettingsAction(
@@ -606,10 +566,12 @@ fun LauncherSettingsScreen(
                                         ToggleSetting(
                                             Icons.Rounded.Movie,
                                             "Mostrar catálogo y recomendaciones",
-                                            if (hasTvPerm) "Lee PreviewPrograms de CloudStream/Netflix/TV"
+                                            if (currentPerm) "Lee PreviewPrograms de CloudStream/Netflix/TV"
                                             else "Requiere aceptar el Permiso de Canales de TV arriba",
                                             settings.showCatalog
-                                        ) { update(settings.copy(showCatalog = it)) }
+                                        ) { checked ->
+                                            update(settings.copy(showCatalog = checked))
+                                        }
 
                                         CycleSetting(Icons.Rounded.ViewAgenda, "Orientación", settings.watchLayout.title, WatchLayout.entries.toList(), settings.watchLayout) { update(settings.copy(watchLayout = it)) }
                                         BarStepSetting(Icons.Rounded.PlayCircle, "Tamaño de tarjetas", "${settings.watchHeightDp.roundToInt()} dp", settings.watchHeightDp, 70f, 150f, 2f) { update(settings.copy(watchHeightDp = it)) }
