@@ -214,7 +214,7 @@ fun LauncherScreen() {
     var apps by remember { mutableStateOf(emptyList<TvApp>()) }
     var watching by remember { mutableStateOf(emptyList<LauncherWatchItem>()) }
     var catalog by remember { mutableStateOf(emptyList<LauncherWatchItem>()) }
-    var watchMedia by remember { mutableStateOf>(emptyMap()) }
+    var watchMedia by remember { mutableStateOf<Map<String, WatchMedia>>(emptyMap()) }
     var loading by remember { mutableStateOf(true) }
     var refresh by remember { mutableIntStateOf(0) }
     var favorites by remember { mutableStateOf(prefs.favorites) }
@@ -329,7 +329,7 @@ fun LauncherScreen() {
             } else {
                 watching = emptyList()
                 catalog = emptyList()
-                watchMedia = emptyMap()
+                watchMedia = emptyMap<String, WatchMedia>()
             }
         } finally {
             loading = false
@@ -521,7 +521,7 @@ fun LauncherScreen() {
                     horizontalArrangement = Arrangement.spacedBy(df(visualSettings.watchSpacingDp))
                 ) {
                     itemsIndexed(watching, key = { _, item -> item.id }) { index, item ->
-                        val itemMedia: WatchMedia? = watchMedia[item.id]
+                        val itemMedia: WatchMedia? = watchMedia.get(item.id)
                         WatchCard(
                             item = item,
                             media = itemMedia,
@@ -622,7 +622,7 @@ fun LauncherScreen() {
                     horizontalArrangement = Arrangement.spacedBy(df(visualSettings.watchSpacingDp))
                 ) {
                     itemsIndexed(catalog, key = { _, item -> item.id }) { _, item ->
-                        val itemMedia: WatchMedia? = watchMedia[item.id]
+                        val itemMedia: WatchMedia? = watchMedia.get(item.id)
                         WatchCard(
                             item = item,
                             media = itemMedia,
