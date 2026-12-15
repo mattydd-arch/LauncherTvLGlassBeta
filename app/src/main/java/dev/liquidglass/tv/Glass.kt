@@ -15,11 +15,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -415,14 +418,66 @@ fun GlassPanel(modifier: Modifier = Modifier, radius: Dp = 28.dp, focused: Boole
     }
 }
 
-/** Superficie "frosted" superoscura para la pantalla de ajustes (usa el mismo fondo pre-desenfocado). */
+/**
+ * Brillo "liquid glass": degradado vertical (luz arriba, sombra suave abajo) + dos reflejos
+ * especulares muy tenues en esquinas opuestas. Se calcula una sola vez por tamaño (drawWithCache).
+ */
+internal fun Modifier.glassSheen(): Modifier = drawWithCache {
+    val vertical = Brush.verticalGradient(
+        0f to Color.White.copy(alpha = .10f),
+        .30f to Color.White.copy(alpha = .02f),
+        .60f to Color.Transparent,
+        1f to Color.Black.copy(alpha = .12f)
+    )
+    val specularTop = Brush.radialGradient(
+        listOf(Color.White.copy(alpha = .12f), Color.Transparent),
+        center = Offset(size.width * .12f, 0f), radius = size.width * .55f
+    )
+    val specularBottom = Brush.radialGradient(
+        listOf(Color.White.copy(alpha = .05f), Color.Transparent),
+        center = Offset(size.width * .95f, size.height), radius = size.width * .40f
+    )
+    onDrawBehind {
+        drawRect(vertical)
+        drawRect(specularTop)
+        drawRect(specularBottom)
+    }
+}
+
+/** Borde fino NEUTRO con luz: más brillante en la esquina superior izquierda y tenue en el resto. Nunca usa el acento. */
+internal fun Modifier.glassEdge(radius: Dp, width: Dp = 1.dp): Modifier = drawWithCache {
+    val w = width.toPx()
+    val r = (radius.toPx() - w / 2f).coerceAtLeast(0f)
+    val brush = Brush.linearGradient(
+        0f to Color.White.copy(alpha = .55f),
+        .25f to Color.White.copy(alpha = .16f),
+        .60f to Color.White.copy(alpha = .05f),
+        .85f to Color.White.copy(alpha = .16f),
+        1f to Color.White.copy(alpha = .30f),
+        start = Offset.Zero, end = Offset(size.width, size.height)
+    )
+    onDrawBehind {
+        drawRoundRect(
+            brush,
+            topLeft = Offset(w / 2f, w / 2f),
+            size = Size(size.width - w, size.height - w),
+            cornerRadius = CornerRadius(r),
+            style = Stroke(w)
+        )
+    }
+}
+
+/**
+ * Panel "frosted / liquid glass" para Ajustes: backdrop pre-desenfocado + tinte + brillos + borde neutro.
+ * [borderColor] se conserva solo por compatibilidad con otros llamadores y se ignora a propósito.
+ */
 @Composable
 fun FrostedPanel(
     modifier: Modifier = Modifier,
     radius: Dp = 16.dp,
     tint: Color = Color(0xFF05070B),
     tintAlpha: Float = .70f,
-    borderColor: Color = Color.White.copy(alpha = .10f),
+    @Suppress("UNUSED_PARAMETER") borderColor: Color = Color.Unspecified,
     borderWidth: Dp = 1.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
@@ -441,12 +496,10 @@ fun FrostedPanel(
             BlurredBackdropCanvas(blurred, scene, { origin }, Modifier.matchParentSize())
         }
         Box(Modifier.matchParentSize().background(tint.copy(alpha = if (blurred != null) tintAlpha else max(tintAlpha, .92f))))
-        Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
-            Color.White.copy(alpha = .05f), Color.Transparent
-        ))))
+        Box(Modifier.matchParentSize().glassSheen())
         content()
         if (borderWidth > 0.dp) {
-            Box(Modifier.matchParentSize().border(borderWidth, borderColor, shape))
+            Box(Modifier.matchParentSize().glassEdge(radius, borderWidth))
         }
     }
 }
