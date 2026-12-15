@@ -8,6 +8,9 @@
         android:name="android.hardware.touchscreen"
         android:required="false" />
 
+    <!-- Necesario para descargar los carteles/miniaturas de Continuar viendo y el catálogo -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- Permiso de runtime real del TvProvider para leer "Continuar viendo" (Watch Next) y el catálogo -->
     <uses-permission android:name="android.permission.READ_TV_LISTINGS" />
 
@@ -63,4 +66,3 @@
     </application>
 
 </manifest>
-
