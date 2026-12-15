@@ -63,7 +63,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import coil.size.Size
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -131,7 +130,7 @@ private fun loadWatchNext(context: Context): Pair<List<LauncherWatchItem>, Map<S
             val durI = c.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_DURATION_MILLIS)
             val intentI = c.getColumnIndexOrThrow(TvContract.WatchNextPrograms.COLUMN_INTENT_URI)
             val browsableI = c.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_BROWSABLE)
-            while (c.moveToNext()) {
+            while (c.moveToNext() && items.size < 30) {
                 if (browsableI >= 0 && !c.isNull(browsableI) && c.getInt(browsableI) == 0) continue
                 val title = c.getString(titleI)?.takeIf { it.isNotBlank() } ?: continue
                 val intent = c.getString(intentI)?.takeIf { it.isNotBlank() } ?: continue
@@ -181,7 +180,7 @@ private fun loadPreviewPrograms(context: Context): Pair<List<LauncherWatchItem>,
             val posterI = c.getColumnIndex(TvContract.PreviewPrograms.COLUMN_POSTER_ART_URI)
             val thumbI = c.getColumnIndex(TvContract.PreviewPrograms.COLUMN_THUMBNAIL_URI)
             val intentI = c.getColumnIndex(TvContract.PreviewPrograms.COLUMN_INTENT_URI)
-            while (c.moveToNext()) {
+            while (c.moveToNext() && items.size < 60) {
                 val title = c.getString(titleI)?.takeIf { it.isNotBlank() } ?: continue
                 val intent = (if (intentI >= 0) c.getString(intentI)?.takeIf { it.isNotBlank() } else null) ?: continue
                 val poster = if (posterI >= 0) c.getString(posterI)?.takeIf { it.isNotBlank() } else null
@@ -207,6 +206,32 @@ private fun registerTvObserver(context: Context, observer: ContentObserver): Boo
         context.contentResolver.registerContentObserver(TvContract.WatchNextPrograms.CONTENT_URI, true, observer)
         context.contentResolver.registerContentObserver(TvContract.PreviewPrograms.CONTENT_URI, true, observer)
     }.isSuccess
+
+private const val CRASH_FILE = "last_crash.txt"
+@Volatile private var crashLoggerInstalled = false
+
+// Guarda el motivo de un cierre inesperado para mostrarlo al abrir la app la siguiente vez.
+private fun installCrashLogger(context: Context) {
+    if (crashLoggerInstalled) return
+    crashLoggerInstalled = true
+    val appContext = context.applicationContext
+    val previous = Thread.getDefaultUncaughtExceptionHandler()
+    Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+        runCatching {
+            java.io.File(appContext.filesDir, CRASH_FILE)
+                .writeText("Hilo: ${thread.name}\n" + Log.getStackTraceString(throwable))
+        }
+        previous?.uncaughtException(thread, throwable)
+    }
+}
+
+private fun readCrashReport(context: Context): String? = runCatching {
+    val f = java.io.File(context.filesDir, CRASH_FILE)
+    if (!f.exists()) return@runCatching null
+    val lines = f.readText().lines()
+    lines.filterIndexed { i, l -> i < 3 || l.contains("Caused by") || l.contains("liquidglass") }
+        .take(14).joinToString("\n").take(1500)
+}.getOrNull()
 
 // Permiso real de runtime que define el TvProvider de Android (android.permission.READ_TV_LISTINGS).
 private const val TV_LISTINGS_PERMISSION = "android.permission.READ_TV_LISTINGS"
@@ -274,6 +299,11 @@ fun LauncherScreen() {
         mutableStateOf(ContextCompat.checkSelfPermission(context, tvPermission) == PackageManager.PERMISSION_GRANTED)
     }
     var permissionBlocked by remember { mutableStateOf(false) }
+    var crashReport by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        installCrashLogger(context)
+        crashReport = withContext(Dispatchers.IO) { readCrashReport(context) }
+    }
     var requestedAt by remember { mutableLongStateOf(0L) }
 
     fun openAppDetailsSettings() {
@@ -743,6 +773,20 @@ fun LauncherScreen() {
         }
     }
 
+    crashReport?.let { report ->
+        AlertDialog(
+            onDismissRequest = { },
+            title = { Text("La app se cerró inesperadamente la última vez") },
+            text = { Text(report, style = MaterialTheme.typography.bodySmall) },
+            confirmButton = {
+                TvDialogButton("Cerrar", initial = true) {
+                    runCatching { java.io.File(context.filesDir, CRASH_FILE).delete() }
+                    crashReport = null
+                }
+            }
+        )
+    }
+
     if (dialog == "search") {
         var draft by remember { mutableStateOf(search) }
         val initial = remember { FocusRequester() }
@@ -944,7 +988,6 @@ private fun WatchCard(
         imageUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .size(Size.ORIGINAL)
                 .crossfade(true)
                 .build()
         }
