@@ -36,9 +36,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -72,6 +77,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -350,9 +356,9 @@ private fun Typography.withFontFamily(fontFamily: FontFamily): Typography = Typo
 
 private val SettingsSuperDark = Color(0xFF040508)
 
-/** Fondo de la pantalla de ajustes: wallpaper pre-desenfocado muy oscurecido + resplandor del acento. */
+/** Fondo de la pantalla de ajustes: wallpaper pre-desenfocado muy oscurecido + resplandor NEUTRO (sin acento). */
 @Composable
-private fun SettingsBackdrop(backdrop: ImageBitmap?, accent: Color, modifier: Modifier = Modifier) {
+private fun SettingsBackdrop(backdrop: ImageBitmap?, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         drawRect(SettingsSuperDark)
         if (backdrop != null) {
@@ -362,14 +368,10 @@ private fun SettingsBackdrop(backdrop: ImageBitmap?, accent: Color, modifier: Mo
                 filterQuality = FilterQuality.Low
             )
         }
-        drawRect(SettingsSuperDark.copy(alpha = .84f))
+        drawRect(SettingsSuperDark.copy(alpha = .80f))
         drawRect(Brush.radialGradient(
-            listOf(accent.copy(alpha = .16f), Color.Transparent),
-            center = Offset(size.width * .12f, size.height * .06f), radius = size.width * .65f
-        ))
-        drawRect(Brush.radialGradient(
-            listOf(accent.copy(alpha = .08f), Color.Transparent),
-            center = Offset(size.width * .95f, size.height * .98f), radius = size.width * .50f
+            listOf(Color.White.copy(alpha = .06f), Color.Transparent),
+            center = Offset(size.width * .15f, size.height * .05f), radius = size.width * .65f
         ))
     }
 }
@@ -391,7 +393,9 @@ fun LauncherSettingsScreen(
     var checking by remember { mutableStateOf(false) }
     var availableUrl by rememberSaveable { mutableStateOf<String?>(null) }
     val orderedApps = remember(apps) { apps.sortedBy { it.label.lowercase(Locale.ROOT) } }
-    val firstFocus = remember { FocusRequester() }
+    val categoryRequesters = remember { SettingsCategory.entries.associateWith { FocusRequester() } }
+    var focusedCategory by remember { mutableStateOf(selectedCategory) }
+    var contentHasFocus by remember { mutableStateOf(false) }
 
     val tvPermission = "com.android.tv.permission.READ_TV_LISTINGS"
     var hasTvPerm by remember {
@@ -454,11 +458,19 @@ fun LauncherSettingsScreen(
         }.onFailure { toast("No se pudo importar la fuente.") }
     }
     val version = remember(context) { installedLauncherVersion(context) }
-    BackHandler(onBack = onBack)
-    LaunchedEffect(Unit) { firstFocus.requestFocus() }
+    // Atrás: si el foco está en el panel derecho vuelve a la categoría activa; si ya está a la izquierda, sale.
+    BackHandler {
+        if (contentHasFocus) runCatching { categoryRequesters.getValue(selectedCategory).requestFocus() }
+        else onBack()
+    }
+    LaunchedEffect(Unit) { runCatching { categoryRequesters.getValue(selectedCategory).requestFocus() } }
+    // Debounce: al recorrer categorías con el D-pad el panel solo cambia cuando el foco se asienta.
+    LaunchedEffect(focusedCategory) {
+        if (focusedCategory != selectedCategory) { delay(120); selectedCategory = focusedCategory }
+    }
     val uiFontFamily = remember(settings.font, settings.importedFontPath) { settings.font.toFontFamily(settings.importedFontPath) }
 
-    // Ajustes: siempre superoscuros; el acento elegido tiñe bordes, foco y resplandor.
+    // Ajustes: siempre superoscuros; bordes neutros. El acento solo marca el elemento activo/seleccionado.
     val accent = settings.accent
     val scheme = darkColorScheme(
         primary = accent.color, secondary = accent.color, onPrimary = accent.onColor,
@@ -482,45 +494,50 @@ fun LauncherSettingsScreen(
                     val screenScene = GlassScene(null, widthPx, heightPx, 1f, origin = rootOrigin, blurred = backdrop)
 
                     CompositionLocalProvider(LocalGlassScene provides screenScene) {
-                        SettingsBackdrop(backdrop, accent.color, Modifier.fillMaxSize())
+                        SettingsBackdrop(backdrop, Modifier.fillMaxSize())
                         Row(Modifier.fillMaxSize()) {
-                            FrostedPanel(
-                                Modifier.padding(start = 16.dp, top = 16.dp, bottom = 16.dp).width(260.dp).fillMaxHeight(),
-                                radius = 24.dp,
-                                borderColor = scheme.primary.copy(alpha = .28f)
+                            // Columna izquierda: categorías sueltas, sin caja envolvente.
+                            Column(
+                                Modifier.width(290.dp).fillMaxHeight().padding(start = 28.dp, top = 24.dp, bottom = 24.dp, end = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Column(
-                                    Modifier.fillMaxSize().padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    SettingsAction(Icons.Rounded.ArrowBack, "Volver", "Guardado automático", Modifier.focusRequester(firstFocus), onClick = onBack)
-                                    Spacer(Modifier.height(16.dp))
-                                    SettingsCategory.entries.forEach { category ->
-                                        val isSelected = selectedCategory == category
-                                        var focused by remember { mutableStateOf(false) }
-                                        Row(
-                                            Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(if (isSelected) scheme.primary.copy(alpha = 0.22f) else if (focused) scheme.primary.copy(alpha = 0.12f) else Color.Transparent)
-                                                .border(if (focused) 2.dp else 0.dp, if (focused) scheme.primary else Color.Transparent, RoundedCornerShape(12.dp))
-                                                .clickable { selectedCategory = category }.padding(horizontal = 12.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                        ) {
-                                            Icon(category.icon, null, tint = if (isSelected) scheme.primary else scheme.onSurface, modifier = Modifier.size(20.dp))
-                                            Text(category.title, color = if (isSelected) scheme.primary else scheme.onSurface, style = MaterialTheme.typography.bodyMedium)
-                                        }
-                                    }
+                                SettingsAction(Icons.Rounded.ArrowBack, "Volver", "Guardado automático", onClick = onBack)
+                                Spacer(Modifier.height(20.dp))
+                                SettingsCategory.entries.forEach { category ->
+                                    CategoryPill(
+                                        category = category,
+                                        selected = selectedCategory == category,
+                                        accent = scheme.primary,
+                                        modifier = Modifier.focusRequester(categoryRequesters.getValue(category)),
+                                        onFocused = { focusedCategory = category },
+                                        onClick = { selectedCategory = category; focusedCategory = category }
+                                    )
                                 }
                             }
 
-                            Column(Modifier.weight(1f).fillMaxHeight().padding(24.dp)) {
-                                Text("Vista previa en vivo", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                Spacer(Modifier.height(12.dp))
-                                Box(Modifier.fillMaxWidth().weight(0.45f)) {
-                                    LauncherLivePreview(settings, orderedApps.firstOrNull(), orderedApps, Modifier.fillMaxSize(), originalWallpaper)
-                                }
-                                Spacer(Modifier.height(16.dp))
-                                Column(Modifier.fillMaxWidth().weight(0.55f).verticalScroll(rememberScrollState())) {
+                            // Panel derecho: liquid glass grande con vista previa arriba y parámetros con scroll debajo.
+                            FrostedPanel(
+                                Modifier.weight(1f).fillMaxHeight().padding(start = 8.dp, top = 20.dp, end = 28.dp, bottom = 20.dp),
+                                radius = 32.dp,
+                                tint = Color(0xFF0B0E14),
+                                tintAlpha = .50f
+                            ) {
+                                Column(
+                                    Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 24.dp)
+                                        .onFocusChanged { contentHasFocus = it.hasFocus }
+                                        // Izquierda desde cualquier ítem (que no consuma ← →) vuelve a la categoría activa.
+                                        .focusProperties { left = categoryRequesters.getValue(selectedCategory) }
+                                ) {
+                                    Text("Vista previa en vivo", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    Spacer(Modifier.height(12.dp))
+                                    // Marco exacto 16:9 centrado: la escena lo llena por completo, sin franjas negras.
+                                    Box(Modifier.fillMaxWidth().weight(0.46f), contentAlignment = Alignment.Center) {
+                                        LauncherLivePreview(settings, orderedApps.firstOrNull(), orderedApps, Modifier.fillMaxHeight().aspectRatio(16f / 9f), originalWallpaper)
+                                    }
+                                    Spacer(Modifier.height(14.dp))
+                                    val listScroll = rememberScrollState()
+                                    LaunchedEffect(selectedCategory) { listScroll.scrollTo(0) }
+                                    Column(Modifier.fillMaxWidth().weight(0.54f).fadingVerticalEdges(listScroll).verticalScroll(listScroll)) {
                                     when (selectedCategory) {
                                         SettingsCategory.APPEARANCE -> {
                                             SettingsGroup("Apariencia de la interfaz") {
@@ -687,6 +704,7 @@ fun LauncherSettingsScreen(
                                     Spacer(Modifier.height(24.dp))
                                 }
                             }
+                            }
                         }
                     }
                 }
@@ -704,20 +722,64 @@ fun LauncherSettingsScreen(
 
 @Composable
 private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
-    FrostedPanel(
-        Modifier.fillMaxWidth(),
-        radius = 16.dp,
-        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = .28f)
-    ) {
-        Column(
-            Modifier.fillMaxWidth().padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(title, Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-            content()
-        }
+    // Sin panel anidado: el cristal ya lo da el contenedor derecho (más ligero en TV).
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, Modifier.padding(horizontal = 10.dp, vertical = 6.dp), style = MaterialTheme.typography.titleSmall, color = Color.White.copy(alpha = .65f))
+        content()
     }
 }
+
+/** Categoría suelta: píldora blanca translúcida al enfocar; el acento solo en icono + punto de la seleccionada. */
+@Composable
+private fun CategoryPill(
+    category: SettingsCategory, selected: Boolean, accent: Color,
+    modifier: Modifier = Modifier, onFocused: () -> Unit, onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val pillScale by animateFloatAsState(if (focused) 1.03f else 1f, tween(120), label = "pill")
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier.fillMaxWidth()
+            .graphicsLayer { scaleX = pillScale; scaleY = pillScale; transformOrigin = TransformOrigin(0f, .5f) }
+            .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocused() }
+            .clip(shape)
+            .background(when { focused -> Color.White.copy(alpha = .18f); selected -> Color.White.copy(alpha = .08f); else -> Color.Transparent })
+            .then(if (focused) Modifier.border(1.dp, Color.White.copy(alpha = .55f), shape) else Modifier)
+            .semantics { role = Role.Button; contentDescription = category.title }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(category.icon, null, tint = if (selected) accent else Color.White.copy(alpha = .85f), modifier = Modifier.size(22.dp))
+        Text(
+            category.title, Modifier.weight(1f),
+            color = if (selected || focused) Color.White else Color.White.copy(alpha = .78f),
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis
+        )
+        if (selected) Box(Modifier.size(7.dp).clip(CircleShape).background(accent))
+    }
+}
+
+/** Desvanece arriba/abajo solo cuando hay más contenido en esa dirección. */
+private fun Modifier.fadingVerticalEdges(scroll: ScrollState, fade: Dp = 24.dp): Modifier = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        val f = (fade.toPx() / size.height.coerceAtLeast(1f)).coerceIn(0f, .4f)
+        val topFade = scroll.value > 0
+        val bottomFade = scroll.canScrollForward
+        drawRect(
+            Brush.verticalGradient(
+                0f to (if (topFade) Color.Transparent else Color.Black),
+                (if (topFade) f else 0f) to Color.Black,
+                (if (bottomFade) 1f - f else 1f) to Color.Black,
+                1f to (if (bottomFade) Color.Transparent else Color.Black)
+            ),
+            blendMode = BlendMode.DstIn
+        )
+    }
 
 @Composable
 private fun SettingsAction(icon: ImageVector, title: String, subtitle: String, modifier: Modifier = Modifier, enabled: Boolean = true, trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
@@ -726,13 +788,13 @@ private fun SettingsAction(icon: ImageVector, title: String, subtitle: String, m
     val colors = MaterialTheme.colorScheme
     Row(
         modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.clip(shape)
-            .background(if (focused) colors.primary.copy(alpha = .18f) else Color.Transparent)
-            .border(2.dp, if (focused) colors.primary else Color.Transparent, shape)
+            .background(if (focused) Color.White.copy(alpha = .14f) else Color.Transparent)
+            .border(1.dp, if (focused) Color.White.copy(alpha = .50f) else Color.Transparent, shape)
             .semantics { role = Role.Button; contentDescription = "$title. $subtitle" }
             .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Icon(icon, null, tint = colors.primary.copy(alpha = if (enabled) 1f else .4f), modifier = Modifier.size(20.dp))
+        Icon(icon, null, tint = colors.onSurface.copy(alpha = if (enabled) .85f else .4f), modifier = Modifier.size(20.dp))
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyMedium, color = colors.onSurface.copy(alpha = if (enabled) 1f else .4f))
             Text(subtitle, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -752,7 +814,7 @@ private fun SettingsControl(icon: ImageVector, title: String, value: String, onP
                 else -> false
             } else false
         },
-        trailing = { Text("‹  ›", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium) },
+        trailing = { Text("‹  ›", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium) },
         onClick = onNext
     )
 }
@@ -774,8 +836,8 @@ private fun BarStepSetting(icon: ImageVector, title: String, valueLabel: String,
     val progress = ((value - min) / (max - min)).coerceIn(0f, 1f)
     Column(
         Modifier.fillMaxWidth().focusable().onFocusChanged { focused = it.isFocused }.clip(shape)
-            .background(if (focused) colors.primary.copy(alpha = .18f) else Color.Transparent)
-            .border(2.dp, if (focused) colors.primary else Color.Transparent, shape)
+            .background(if (focused) Color.White.copy(alpha = .14f) else Color.Transparent)
+            .border(1.dp, if (focused) Color.White.copy(alpha = .50f) else Color.Transparent, shape)
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown) when (event.key) {
                     Key.DirectionLeft -> { onChange((value - step).coerceIn(min, max)); true }
@@ -789,7 +851,7 @@ private fun BarStepSetting(icon: ImageVector, title: String, valueLabel: String,
             .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(icon, null, tint = colors.primary, modifier = Modifier.size(20.dp))
+            Icon(icon, null, tint = colors.onSurface.copy(alpha = .85f), modifier = Modifier.size(20.dp))
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
                 Text(valueLabel, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
@@ -801,7 +863,7 @@ private fun BarStepSetting(icon: ImageVector, title: String, valueLabel: String,
             val markerX = (trackWidth - 6.dp) * progress
             Box(Modifier.align(Alignment.CenterStart).fillMaxWidth().height(4.dp).clip(CircleShape).background(colors.onSurfaceVariant.copy(alpha = .25f)))
             Box(Modifier.align(Alignment.CenterStart).width(trackWidth * progress).height(4.dp).clip(CircleShape).background(colors.primary))
-            Box(Modifier.align(Alignment.CenterStart).offset(x = markerX).size(width = 6.dp, height = 16.dp).clip(CircleShape).background(if (focused) colors.primary else colors.onSurface))
+            Box(Modifier.align(Alignment.CenterStart).offset(x = markerX).size(width = 6.dp, height = 16.dp).clip(CircleShape).background(colors.onSurface))
         }
     }
 }
@@ -811,7 +873,7 @@ private fun AccentCirclePicker(selected: LauncherAccent, onChange: (LauncherAcce
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(Icons.Rounded.Palette, null, tint = colors.primary, modifier = Modifier.size(20.dp))
+            Icon(Icons.Rounded.Palette, null, tint = colors.onSurface.copy(alpha = .85f), modifier = Modifier.size(20.dp))
             Column(Modifier.weight(1f)) {
                 Text("Color de acento", style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
                 Text("Pulsa OK o ← → para elegir", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
@@ -848,7 +910,7 @@ private fun ThemeCircle(theme: LauncherTheme, selected: Boolean, onClick: (Launc
     val fill = if (theme == LauncherTheme.DARK) Color(0xFF101318) else Color(0xFFF5F7FA)
     val checkTint = if (theme == LauncherTheme.DARK) Color.White else Color(0xFF14201D)
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(84.dp).onFocusChanged { focused = it.isFocused }.clickable { onClick(theme) }.padding(4.dp).semantics { role = Role.Button; contentDescription = theme.title }) {
-        Box(Modifier.size(48.dp).clip(CircleShape).background(fill).border(when { focused -> 3.dp; selected -> 3.dp; else -> 1.dp }, when { focused -> colors.primary; selected -> colors.primary; else -> colors.outline.copy(alpha = .6f) }, CircleShape), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(48.dp).clip(CircleShape).background(fill).border(when { focused -> 3.dp; selected -> 3.dp; else -> 1.dp }, when { focused -> Color.White; selected -> colors.primary; else -> colors.outline.copy(alpha = .6f) }, CircleShape), contentAlignment = Alignment.Center) {
             if (selected) Icon(Icons.Rounded.Check, null, tint = checkTint, modifier = Modifier.size(20.dp))
         }
         Spacer(Modifier.height(4.dp))
@@ -867,7 +929,7 @@ private fun ToggleSetting(icon: ImageVector, title: String, subtitle: String, ch
 private fun LauncherLivePreview(s: LauncherVisualSettings, selected: LauncherSettingsApp?, apps: List<LauncherSettingsApp>, modifier: Modifier, originalWallpaper: @Composable (Modifier) -> Unit) {
     val density = LocalDensity.current
     var origin by remember { mutableStateOf(IntOffset.Zero) }
-    BoxWithConstraints(modifier.clip(RoundedCornerShape(12.dp)).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp)).background(Color.Black)) {
+    BoxWithConstraints(modifier.clip(RoundedCornerShape(20.dp)).border(1.dp, Color.White.copy(alpha = .22f), RoundedCornerShape(20.dp))) {
         val scale = min(maxWidth.value / 1280f, maxHeight.value / 720f)
         fun d(value: Float) = (value * scale).dp
         val sceneWidth = d(1280f); val sceneHeight = d(720f)
