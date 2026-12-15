@@ -7,7 +7,6 @@ package dev.liquidglass.tv
 
 import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
@@ -85,15 +84,6 @@ private data class WatchMedia(
     val posterUrl: String?,
     val intentUri: String
 )
-
-private fun Context.findActivity(): android.app.Activity? {
-    var ctx: Context = this
-    while (ctx is ContextWrapper) {
-        if (ctx is android.app.Activity) return ctx
-        ctx = ctx.baseContext
-    }
-    return null
-}
 
 private fun watchNextIntent(uri: String): Intent? = runCatching {
     Intent.parseUri(uri, Intent.URI_INTENT_SCHEME).apply {
@@ -224,7 +214,7 @@ fun LauncherScreen() {
     var apps by remember { mutableStateOf(emptyList<TvApp>()) }
     var watching by remember { mutableStateOf(emptyList<LauncherWatchItem>()) }
     var catalog by remember { mutableStateOf(emptyList<LauncherWatchItem>()) }
-    var watchMedia by remember { mutableStateOf<Map<String, WatchMedia>>(emptyMap()) }
+    var watchMedia by remember { mutableStateOf>(emptyMap()) }
     var loading by remember { mutableStateOf(true) }
     var refresh by remember { mutableIntStateOf(0) }
     var favorites by remember { mutableStateOf(prefs.favorites) }
@@ -240,6 +230,8 @@ fun LauncherScreen() {
     LaunchedEffect(visualSettings) {
         prefs.includeMobile = includeMobile
         prefs.wallpaper = wallpaper
+        name = prefs.name
+        subtitle = prefs.subtitle
     }
     var section by remember { mutableStateOf(Section.HOME) }
     var search by remember { mutableStateOf("") }
@@ -265,14 +257,21 @@ fun LauncherScreen() {
     fun persistFavorites(value: List<String>) { favorites = value; prefs.favorites = value }
 
     val tvPermission = "com.android.tv.permission.READ_TV_LISTINGS"
-    var hasTvPerm by remember {
-        mutableStateOf(
+    var hasTvPermission by remember {
+        mutableStateOf(ContextCompat.checkSelfPermission(context, tvPermission) == PackageManager.PERMISSION_GRANTED)
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasTvPermission = granted || (
             ContextCompat.checkSelfPermission(context, tvPermission) == PackageManager.PERMISSION_GRANTED
         )
-    }
-
-    fun refreshTvPerm() {
-        hasTvPerm = ContextCompat.checkSelfPermission(context, tvPermission) == PackageManager.PERMISSION_GRANTED
+        if (hasTvPermission) {
+            notify("Permiso concedido. Cargando Continuar viendo...")
+            refresh++
+        } else {
+            notify("Permiso denegado. Si no salió el cuadro, abre Ajustes de la App > Permisos.")
+        }
     }
 
     fun openNotificationAccessSettings() {
@@ -295,28 +294,6 @@ fun LauncherScreen() {
         }.onFailure { notify("No se pudieron abrir los ajustes de la app.") }
     }
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        refreshTvPerm()
-        if (granted) {
-            notify("Permiso concedido. Cargando Continuar viendo...")
-            refresh++
-        } else {
-            // Si el sistema no volverá a mostrar el diálogo (denegación permanente o
-            // permiso no solicitable en este TV), llevamos al usuario a Ajustes de la App
-            // donde sí puede activarlo manualmente.
-            val activity = context.findActivity()
-            val canAskAgain = activity?.shouldShowRequestPermissionRationale(tvPermission) ?: false
-            if (!canAskAgain) {
-                notify("Permiso denegado. Abriendo Ajustes de la App para activarlo manualmente.")
-                openAppDetailsSettings()
-            } else {
-                notify("Permiso denegado. Puedes volver a intentarlo desde el diálogo.")
-            }
-        }
-    }
-
     fun contentFocus() {
         scope.launch {
             if (displayed.isNotEmpty()) {
@@ -335,19 +312,24 @@ fun LauncherScreen() {
         loading = true
         try {
             apps = withContext(Dispatchers.IO) { discoverApps(context, includeMobile) }
-            refreshTvPerm()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                if (hasTvPerm) {
-                    val (realItems, realMedia) = withContext(Dispatchers.IO) { loadWatchNext(context) }
+            val permGranted = ContextCompat.checkSelfPermission(context, tvPermission) == PackageManager.PERMISSION_GRANTED
+            hasTvPermission = permGranted
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && permGranted) {
+                val (realItems, realMedia) = withContext(Dispatchers.IO) { loadWatchNext(context) }
+                if (visualSettings.showCatalog) {
                     val (prevItems, prevMedia) = withContext(Dispatchers.IO) { loadPreviewPrograms(context) }
                     watchMedia = realMedia + prevMedia
                     watching = realItems
                     catalog = prevItems.distinctBy { it.title }.take(20)
                 } else {
-                    watching = emptyList()
+                    watchMedia = realMedia
+                    watching = realItems
                     catalog = emptyList()
-                    watchMedia = emptyMap()
                 }
+            } else {
+                watching = emptyList()
+                catalog = emptyList()
+                watchMedia = emptyMap()
             }
         } finally {
             loading = false
@@ -374,7 +356,7 @@ fun LauncherScreen() {
         }, ContextCompat.RECEIVER_EXPORTED)
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                refreshTvPerm()
+                hasTvPermission = ContextCompat.checkSelfPermission(context, tvPermission) == PackageManager.PERMISSION_GRANTED
                 refresh++
             }
         }
@@ -455,6 +437,7 @@ fun LauncherScreen() {
         ) {
             LauncherWallpaper(visualSettings, Modifier.fillMaxSize())
 
+            // Barra lateral sólida
             Box(
                 Modifier.offset(x0 + d(50), y0 + d(160))
                     .size(d(80), d(400))
@@ -501,6 +484,7 @@ fun LauncherScreen() {
                 }
             }
 
+            // Saludo
             SettingsGlassPanel(Modifier.offset(x0 + d(160), y0 + d(42)).size(d(640), d(104)), radius = df(visualSettings.cornerDp)) {
                 Column(Modifier.padding(horizontal = d(28), vertical = d(20)), verticalArrangement = Arrangement.spacedBy(d(7))) {
                     val greeting = when (LocalTime.now().hour) { in 5..11 -> "Buenos días"; in 12..19 -> "Buenas tardes"; else -> "Buenas noches" }
@@ -509,6 +493,7 @@ fun LauncherScreen() {
                 }
             }
 
+            // Reloj
             LauncherClock(
                 scale = scale,
                 primary = textOnGlass,
@@ -516,6 +501,7 @@ fun LauncherScreen() {
                 modifier = Modifier.align(Alignment.TopEnd).padding(end = d(34), top = d(42)).width(d(240))
             )
 
+            // Continuar viendo
             val watchLayout = visualSettings.watchLayout
             val watchCardW = if (watchLayout == WatchLayout.HORIZONTAL) 360f else 180f
             val watchCardH = if (watchLayout == WatchLayout.HORIZONTAL) visualSettings.watchHeightDp else 280f
@@ -593,7 +579,9 @@ fun LauncherScreen() {
                         .focusRequester(emptyWatchFocus)
                         .focusable()
                         .clickable {
-                            if (!hasTvPerm) {
+                            val granted = ContextCompat.checkSelfPermission(context, tvPermission) == PackageManager.PERMISSION_GRANTED
+                            hasTvPermission = granted
+                            if (!granted) {
                                 dialog = "tv_permission"
                             } else {
                                 refresh++
@@ -604,23 +592,24 @@ fun LauncherScreen() {
                     Column(Modifier.align(Alignment.Center).padding(d(24)),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(d(8))) {
-                        val hasPermNow = hasTvPerm
-                        val title = when {
-                            loading -> "Cargando Continuar viendo…"
-                            !hasPermNow -> "Permiso de canales de TV no concedido"
-                            else -> "No hay contenido disponible para continuar."
-                        }
-                        val subtitle = when {
-                            loading -> "Espera un momento…"
-                            !hasPermNow -> "Presiona OK para abrir el cuadro de permiso. Si ya lo denegaste, se abrirán los Ajustes de la App."
-                            else -> "Presiona OK para actualizar desde TvProvider."
-                        }
-                        Text(title, color = textOnGlass, fontSize = (18 * scale).sp)
-                        Text(subtitle, color = textOnGlassSecondary, fontSize = (13 * scale).sp, textAlign = TextAlign.Center)
+                        Text(
+                            when {
+                                loading -> "Cargando Continuar viendo…"
+                                !hasTvPermission -> "Permiso de canales de TV pendiente para Continuar viendo."
+                                else -> "No hay contenido disponible para continuar."
+                            },
+                            color = textOnGlass, fontSize = (18 * scale).sp
+                        )
+                        Text(
+                            if (!hasTvPermission) "Presiona OK para solicitar el permiso o abrir Ajustes de la app."
+                            else "Presiona OK para configurar el permiso de canales de TV o actualizar.",
+                            color = textOnGlassSecondary, fontSize = (13 * scale).sp, textAlign = TextAlign.Center
+                        )
                     }
                 }
             }
 
+            // Catálogo / Recomendaciones
             var appsTopUsed = cardLayout.appsTop
             if (visualSettings.showCatalog && catalog.isNotEmpty()) {
                 val catalogTop = cardLayout.watchTop + (if (watchLayout == WatchLayout.VERTICAL) 280f else visualSettings.watchHeightDp) + 52f
@@ -649,6 +638,7 @@ fun LauncherScreen() {
                 appsTopUsed = max(appsTopUsed, catalogTop + watchCardH + 56f)
             }
 
+            // Fila de Apps
             val title = when {
                 search.isNotBlank() -> "Apps · $search"
                 section == Section.FAVORITES -> "Apps · Favoritos"
@@ -723,8 +713,7 @@ fun LauncherScreen() {
             title = { Text("Permisos de Android TV") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Para mostrar 'Continuar viendo' y el Catálogo de CloudStream/Netflix, Android TV necesita el permiso de leer listas de canales de TV (com.android.tv.permission.READ_TV_LISTINGS).")
-                    Text("Si el sistema no muestra el cuadro (algunos TV lo conceden sólo desde Ajustes o lo deniegan permanentemente), la app abrirá automáticamente Ajustes > Aplicaciones > esta app > Permisos.", style = MaterialTheme.typography.bodySmall)
+                    Text("Para mostrar 'Continuar viendo' y el Catálogo de CloudStream/Netflix, Android TV necesita que actives el permiso de leer listas de canales de TV (el mismo cuadro que sale en Projectivy).")
                     Text("También puedes activar el Acceso a Notificaciones para 'Reproducir ahora'.", style = MaterialTheme.typography.bodySmall)
                 }
             },
@@ -732,10 +721,7 @@ fun LauncherScreen() {
                 TvDialogButton("Permitir Canales de TV", initial = true) {
                     dismissDialog()
                     runCatching { permissionLauncher.launch(tvPermission) }
-                        .onFailure {
-                            notify("No se pudo lanzar el cuadro. Abriendo Ajustes de la App.")
-                            openAppDetailsSettings()
-                        }
+                        .onFailure { openAppDetailsSettings() }
                 }
             },
             dismissButton = {
