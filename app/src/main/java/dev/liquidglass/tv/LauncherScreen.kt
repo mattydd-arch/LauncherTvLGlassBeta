@@ -521,9 +521,10 @@ fun LauncherScreen() {
                     horizontalArrangement = Arrangement.spacedBy(df(visualSettings.watchSpacingDp))
                 ) {
                     itemsIndexed(watching, key = { _, item -> item.id }) { index, item ->
+                        val itemMedia: WatchMedia? = watchMedia[item.id]
                         WatchCard(
                             item = item,
-                            media = watchMedia[item.id],
+                            media = itemMedia,
                             layout = watchLayout,
                             scale = scale,
                             modifier = Modifier.size(d(watchCardW.toInt()), df(watchCardH))
@@ -564,7 +565,7 @@ fun LauncherScreen() {
                                     }
                                 }
                         ) {
-                            val intentUri = watchMedia[item.id]?.intentUri
+                            val intentUri: String? = itemMedia?.intentUri
                             if (intentUri == null || !launchWatchNext(context, intentUri)) {
                                 notify("El contenido ya no está disponible en su aplicación.")
                                 refresh++
@@ -621,14 +622,15 @@ fun LauncherScreen() {
                     horizontalArrangement = Arrangement.spacedBy(df(visualSettings.watchSpacingDp))
                 ) {
                     itemsIndexed(catalog, key = { _, item -> item.id }) { _, item ->
+                        val itemMedia: WatchMedia? = watchMedia[item.id]
                         WatchCard(
                             item = item,
-                            media = watchMedia[item.id],
+                            media = itemMedia,
                             layout = watchLayout,
                             scale = scale,
                             modifier = Modifier.size(d(watchCardW.toInt()), df(watchCardH))
                         ) {
-                            val intentUri = watchMedia[item.id]?.intentUri
+                            val intentUri: String? = itemMedia?.intentUri
                             if (intentUri == null || !launchWatchNext(context, intentUri)) {
                                 notify("No se pudo abrir el catálogo.")
                             }
