@@ -114,9 +114,21 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            // El color primario de Material (diálogos, botones) sigue el acento elegido en Ajustes.
+            val launcherPrefs = remember { LauncherPreferences(context) }
+            val visualStore = remember(context) {
+                LauncherSettingsStore(
+                    context,
+                    legacyMobile = launcherPrefs.includeMobile,
+                    legacyWallpaper = launcherPrefs.wallpaper
+                )
+            }
+            val visualSettings by rememberLauncherVisualSettings(visualStore)
+
             MaterialTheme(
                 colorScheme = darkColorScheme(
-                    primary = Ice,
+                    primary = visualSettings.accent.color,
+                    onPrimary = visualSettings.accent.onColor,
                     background = Color(0xFF08131F),
                     surface = Color(0xFF152332),
                     onSurface = Color.White
