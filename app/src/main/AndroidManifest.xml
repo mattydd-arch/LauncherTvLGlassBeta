@@ -8,11 +8,10 @@
         android:name="android.hardware.touchscreen"
         android:required="false" />
 
-    <!-- Permisos para leer Continuar viendo y canales de TV -->
-    <uses-permission android:name="com.android.tv.permission.READ_TV_LISTINGS" />
-    <uses-permission android:name="com.android.providers.tv.permission.READ_EPG_DATA" />
+    <!-- Permiso de runtime real del TvProvider para leer "Continuar viendo" (Watch Next) y el catálogo -->
+    <uses-permission android:name="android.permission.READ_TV_LISTINGS" />
 
-    <!-- Visibilidad Android 11 para enlaces de apps como CloudStream / Netflix -->
+    <!-- Visibilidad Android 11+ para listar apps y abrir enlaces de otras apps -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -64,3 +63,4 @@
     </application>
 
 </manifest>
+
