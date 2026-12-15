@@ -5,6 +5,8 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
+import android.net.Uri
+import android.os.Build
 import org.json.JSONArray
 import java.util.Locale
 
@@ -50,13 +52,21 @@ fun discoverApps(context: Context, includeMobile: Boolean): List<TvApp> {
     val pm = context.packageManager
     val categories = if (includeMobile) listOf(Intent.CATEGORY_LEANBACK_LAUNCHER, Intent.CATEGORY_LAUNCHER)
                      else listOf(Intent.CATEGORY_LEANBACK_LAUNCHER)
+    val queryFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PackageManager.MATCH_ALL else 0
     return categories.flatMap { category ->
-        pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(category), PackageManager.MATCH_ALL)
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(category)
+        runCatching { pm.queryIntentActivities(intent, queryFlags) }.getOrDefault(emptyList())
     }.mapNotNull { info ->
         val ai = info.activityInfo?.applicationInfo ?: return@mapNotNull null
         if (ai.packageName == context.packageName || !ai.enabled || !info.activityInfo.enabled) return@mapNotNull null
-        TvApp(ai.packageName, info.loadLabel(pm).toString(), runCatching { info.loadIcon(pm) }.getOrNull(),
-            ai.category == ApplicationInfo.CATEGORY_GAME || (ai.flags and ApplicationInfo.FLAG_IS_GAME) != 0)
+        val label = runCatching { info.loadLabel(pm).toString() }.getOrDefault(ai.packageName)
+        val icon = runCatching { info.loadIcon(pm) }.getOrNull()
+        TvApp(
+            packageName = ai.packageName,
+            label = label,
+            icon = icon,
+            isGame = ai.category == ApplicationInfo.CATEGORY_GAME || (ai.flags and ApplicationInfo.FLAG_IS_GAME) != 0
+        )
     }.distinctBy { it.packageName }.sortedBy { it.label.lowercase(Locale.ROOT) }
 }
 
@@ -76,16 +86,21 @@ fun moveFavorite(items: List<String>, packageName: String, delta: Int): List<Str
 fun openApp(context: Context, app: TvApp): Boolean = runCatching {
     val pm = context.packageManager
     val intent = pm.getLeanbackLaunchIntentForPackage(app.packageName)
-        ?: pm.getLaunchIntentForPackage(app.packageName) ?: return false
+        ?: pm.getLaunchIntentForPackage(app.packageName)
+        ?: return false
     context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     true
 }.getOrDefault(false)
 
 fun openWatchItem(context: Context, item: WatchItem): Boolean = runCatching {
-    val intent = item.deepLink?.let { Intent(Intent.ACTION_VIEW, android.net.Uri.parse(it)) }
-        ?: item.packageName?.let { context.packageManager.getLeanbackLaunchIntentForPackage(it) }
+    val intent = item.deepLink
+        ?.takeIf { it.isNotBlank() }
+        ?.let { Intent(Intent.ACTION_VIEW, Uri.parse(it)) }
+        ?: item.packageName
+            ?.takeIf { it.isNotBlank() }
+            ?.let { context.packageManager.getLeanbackLaunchIntentForPackage(it) }
         ?: return false
-    item.packageName?.let { intent.setPackage(it) }
+    item.packageName?.takeIf { it.isNotBlank() }?.let { intent.setPackage(it) }
     context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     true
 }.getOrDefault(false)
