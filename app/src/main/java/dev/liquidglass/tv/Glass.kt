@@ -1,8 +1,8 @@
 package dev.liquidglass.tv
 
 import android.os.Build
+import android.text.format.DateFormat
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -67,7 +67,7 @@ fun Wallpaper(uri: String?, modifier: Modifier = Modifier) {
                 drawPath(path, listOf(Color(0xFF214255),Color(0xFF1B3545),Color(0xFF142B38),Color(0xFF0C202B))[layer])
             }
         }
-        if (uri != null) AsyncImage(model=uri, contentDescription=null, contentScale=ContentScale.Crop,
+        if (!uri.isNullOrBlank()) AsyncImage(model=uri, contentDescription=null, contentScale=ContentScale.Crop,
             modifier=Modifier.matchParentSize())
     }
 }
@@ -108,17 +108,20 @@ fun LauncherClock(
     val now by produceState(initialValue = LocalDateTime.now()) {
         while (true) {
             value = LocalDateTime.now()
-            delay(15_000L)
+            val millisUntilNextMinute = ((60 - value.second) * 1000L - value.nano / 1_000_000L)
+                .coerceIn(1_000L, 60_000L)
+            delay(millisUntilNextMinute)
         }
     }
-    val is24 = remember { android.text.format.DateFormat.is24HourFormat(context) }
-    val timeFormatter = remember(is24) {
-        DateTimeFormatter.ofPattern(if (is24) "HH:mm" else "h:mm a", Locale.getDefault())
+    val locale = remember { Locale.getDefault() }
+    val is24 = remember(context, now.minute) { DateFormat.is24HourFormat(context) }
+    val timeFormatter = remember(is24, locale) {
+        DateTimeFormatter.ofPattern(if (is24) "HH:mm" else "h:mm a", locale)
     }
-    val dateFormatter = remember { DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault()) }
-    val dateText = remember(now) {
+    val dateFormatter = remember(locale) { DateTimeFormatter.ofPattern("EEE d MMM", locale) }
+    val dateText = remember(now, dateFormatter, locale) {
         val formatted = now.format(dateFormatter)
-        formatted.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }
+        formatted.replaceFirstChar { if (it.isLowerCase()) it.titlecase(locale) else it.toString() }
     }
     Column(modifier, horizontalAlignment = Alignment.End) {
         Text(
@@ -154,7 +157,7 @@ fun GlassPanel(modifier: Modifier = Modifier, radius: Dp = 28.dp, focused: Boole
             origin = IntOffset(p.x.roundToInt(), p.y.roundToInt())
         }
         .clip(shape)) {
-        
+
         if (supportsBlur) {
             Layout(content = {
                 val backgroundModifier = Modifier.fillMaxSize().graphicsLayer {
@@ -173,9 +176,9 @@ fun GlassPanel(modifier: Modifier = Modifier, radius: Dp = 28.dp, focused: Boole
             }
         }
 
-        val opacity = if (supportsBlur) (1f - settings.transparency).coerceIn(0.3f, 0.9f) 
+        val opacity = if (supportsBlur) (1f - settings.transparency).coerceIn(0.3f, 0.9f)
                       else (1f - settings.transparency).coerceIn(0.85f, 1f)
-        
+
         if (isDark) {
             Box(Modifier.matchParentSize().background(Color(0xFF12141A).copy(alpha = opacity)))
         } else {
